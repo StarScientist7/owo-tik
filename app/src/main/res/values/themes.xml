@@ -1,0 +1,16 @@
+<resources>
+    <style name="Theme.OwoTik" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#00E5FF</item>
+        <item name="android:colorPrimary">#00E5FF</item>
+        <item name="android:windowBackground">#FF05070D</item>
+        <item name="android:statusBarColor">#FF05070D</item>
+        <item name="android:navigationBarColor">#FF05070D</item>
+        <item name="android:textColorPrimary">#CFEFFF</item>
+    </style>
+    <style name="Theme.OwoTik.Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#00E5FF</item>
+        <item name="android:colorPrimary">#00E5FF</item>
+        <item name="android:colorBackground">#FF0A1220</item>
+        <item name="android:textColorPrimary">#CFEFFF</item>
+    </style>
+</resources>

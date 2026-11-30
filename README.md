@@ -1,0 +1,71 @@
+# ◢ OWO//TIK
+
+**A sci-fi video / audio / picture downloader for Android that tells you what a download will cost *before* it uses your data.**
+
+Built for people on phone hotspots and data bundles, where every MB counts.
+
+<p align="center">
+  <img src="docs/screens/cyber.png" width="19%"> <img src="docs/screens/terminal.png" width="19%">
+  <img src="docs/screens/synth.png" width="19%"> <img src="docs/screens/ice.png" width="19%">
+  <img src="docs/screens/crimson.png" width="19%">
+</p>
+
+## Why
+
+Most downloaders start pulling the file as soon as you tap. On a 1 GB bundle, that's a gamble. OWO TIK asks the site first and shows you:
+
+```
+🎞  Pharrell Williams - Happy (Official Video)
+⏱  Length: 4:00
+📺 Quality: 1080p
+📶 Data: ≈ 54.9 MB
+```
+
+Too much? Tap **LOWER** for 720p / 480p / 360p and see the new size. On mobile data, **[Q] QUEUE FOR FREE WI-FI** saves the link and downloads it by itself the next time you're on unmetered Wi-Fi.
+
+## Features
+
+- **Share → OWO TIK** from TikTok, YouTube or any app; clipboard links fill in automatically
+- **Video** up to 1080p MP4 (H.264 + AAC, plays everywhere) · **Audio** MP3 with cover art and tags · **Picture** at original quality
+- **Data preview** before every download, with step-down quality
+- **"You already downloaded this"** warning, even when the link looks different (`youtu.be`, `?si=` tracking, Shorts…)
+- **Unmetered-Wi-Fi queue**: uses Android's JobScheduler; half-finished downloads resume instead of starting over
+- Live progress bar with speed and ETA, runs in the background, with ▶ OPEN when done
+- Saves to `Movies/`, `Music/`, `Pictures/` → `OWO TIK`, so your gallery and music player see the files
+- **5 theme packs** (CYBER, TERMINAL, SYNTHWAVE, ICE, CRIMSON) with a live animated background (or STILL to save battery)
+- **UPDATE yt-dlp** button: when a site changes and downloads break, one tap fixes it
+- Works with [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
+
+## Install
+
+1. Download the latest APK from **[Releases](../../releases)**: pick `arm64-v8a` (most phones) or `armeabi-v7a` (older 32-bit phones).
+2. Open it and allow "install unknown apps" when Android asks.
+3. First launch takes a few seconds while the engine unpacks.
+4. If downloads fail, tap **UPDATE yt-dlp** first.
+
+> On TECNO / Infinix / itel (HiOS/XOS) and some other phones, set **App info → Battery → No restrictions** so the background queue isn't killed.
+
+Requires Android 10+.
+
+## Build
+
+```bash
+git clone https://github.com/StarScientist7/owo-tik && cd owo-tik
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+JAVA_HOME=/path/to/jdk-17 ./gradlew assembleDebug
+# APKs: app/build/outputs/apk/debug/
+```
+
+The UI is plain Android views and Kotlin, with no XML layouts and no Compose. The download engine is [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) (bundled Python + yt-dlp + ffmpeg).
+
+## Use it responsibly
+
+OWO TIK is for content you have the right to download: your own uploads, Creative Commons, public domain, or where the platform and creator allow it. Respect copyright and each site's terms of service.
+
+## Credits & licence
+
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense)
+- [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) (GPL-3.0)
+- FFmpeg, Python
+
+OWO TIK is free software under the **GNU GPL v3.0**. See [LICENSE](LICENSE).
