@@ -449,7 +449,20 @@ class MainActivity : Activity() {
         "Saves videos, songs (MP3 with cover) and pictures from TikTok, YouTube and more. Shows how much data it will use first, " +
             "and can wait for free Wi-Fi.",
         listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)", "YOUR DATA" to "No account, no tracking. Files go to your gallery and music"),
-        "StarScientist7/owo-tik", onUpdate = { checkUpdates() })
+        "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() })
+
+    private fun supportSheet() {
+        val (dlg, box) = openSheet()
+        box.addView(hand("keep the lab running ♥", 26f, Pal.red))
+        box.addView(label("Support OWO", 28f, Pal.ink, Fonts.bold))
+        box.addView(label(Support.NOTE, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(caps(Support.NETWORK), lin(WRAP, WRAP).apply { topMargin = dpi(20) })
+        box.addView(label(Support.NUMBER, 32f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(2) })
+        box.addView(btn("Send with MTN MoMo", Btn.RED) { Support.dial(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        box.addView(btn("Copy number", Btn.OUTLINE) { Support.copy(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        dlg.show()
+    }
 
     private fun offerUpdate(r: Updater.Release) {
         val (dlg, box) = openSheet()

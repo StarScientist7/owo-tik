@@ -64,6 +64,14 @@ The UI is plain Android views and Kotlin, with no XML layouts and no Compose. Th
 
 OWO TIK is for content you have the right to download: your own uploads, Creative Commons, public domain, or where the platform and creator allow it. Respect copyright and each site's terms of service.
 
+## Support OWO ♥
+
+OWO apps are free, with no ads, made by one person in Uganda. If one of them made your day easier, a small tip helps keep them coming:
+
+**MTN Mobile Money: 0780 449828**
+
+(In the app: About → *Support OWO* copies the number and opens the MoMo menu for you.)
+
 ## Credits & licence
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense)
