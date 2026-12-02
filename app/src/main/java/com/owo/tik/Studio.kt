@@ -1,0 +1,159 @@
+package com.owo.tik
+
+// OWO TIK "media lab" kit: bright studio desk, bold black type, one tomato-red record accent.
+// Fonts: Space Grotesk (titles/body) and Caveat (handwritten labels), both SIL OFL.
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.*
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.net.Uri
+import android.view.Gravity
+import android.view.View
+import android.view.Window
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+/** follows the phone: bright studio desk by day, dark studio at night */
+object Pal {
+    var dark = false
+    var bg = 0; var card = 0; var ink = 0; var onInk = 0; var muted = 0; var line = 0
+    var red = 0; var green = 0; var vinyl = 0; var holes = 0
+    private fun c(v: Long) = v.toInt()
+    fun load(ctx: Context) {
+        dark = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        if (dark) {
+            bg = c(0xFF131313); card = c(0xFF1F1F1F); ink = c(0xFFF2F0EB); onInk = c(0xFF131313); muted = c(0xFF9A958D)
+            line = c(0xFF2E2E2E); red = c(0xFFFF5A3C); green = c(0xFF4CC27A); vinyl = c(0xFF0B0B0B); holes = c(0xFF4A4A4A)
+        } else {
+            bg = c(0xFFF3F1EC); card = c(0xFFFFFFFF); ink = c(0xFF121212); onInk = c(0xFFFFFFFF); muted = c(0xFF8A867F)
+            line = c(0xFFE3DFD7); red = c(0xFFFF4A2B); green = c(0xFF2E9E5B); vinyl = c(0xFF161616); holes = c(0xFFE9E6DF)
+        }
+    }
+}
+
+object Fonts {
+    lateinit var regular: Typeface; lateinit var medium: Typeface; lateinit var bold: Typeface; lateinit var hand: Typeface
+    private fun v(ctx: Context, f: String, w: Int) =
+        Typeface.Builder(ctx.assets, "fonts/$f").setFontVariationSettings("'wght' $w").build()
+    fun load(ctx: Context) {
+        if (::regular.isInitialized) return
+        regular = v(ctx, "grotesk.ttf", 400); medium = v(ctx, "grotesk.ttf", 500); bold = v(ctx, "grotesk.ttf", 700)
+        hand = v(ctx, "caveat.ttf", 600)
+    }
+}
+
+fun Context.dp(v: Float) = v * resources.displayMetrics.density
+fun Context.dpi(v: Number) = dp(v.toFloat()).roundToInt()
+fun alpha(c: Int, a: Float) = (c and 0x00FFFFFF) or ((a * 255).roundToInt() shl 24)
+fun shape(color: Int, radius: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
+    setColor(color); cornerRadius = radius; if (stroke > 0) setStroke(stroke, strokeColor)
+}
+fun ripple(content: Drawable?, radius: Float) =
+    RippleDrawable(ColorStateList.valueOf(alpha(Pal.ink, 0.08f)), content, shape(Color.WHITE, radius))
+fun Context.label(text: CharSequence, sp: Float, color: Int = Pal.ink, tf: Typeface = Fonts.regular) = TextView(this).apply {
+    this.text = text; textSize = sp; setTextColor(color); typeface = tf
+}
+fun Context.caps(text: String, color: Int = Pal.muted) = label(text.uppercase(), 11f, color, Fonts.bold).apply { letterSpacing = 0.12f }
+fun Context.hand(text: String, sp: Float = 20f, color: Int = Pal.ink) = label(text, sp, color, Fonts.hand)
+fun lin(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+const val MATCH = -1
+const val WRAP = -2
+
+/** white card with a soft shadow */
+fun Context.card(v: View, pad: Int = 16) = v.apply {
+    background = shape(Pal.card, dp(22f), if (Pal.dark) dpi(1) else 0, Pal.line)
+    elevation = if (Pal.dark) 0f else dp(3f)
+    outlineSpotShadowColor = alpha(Pal.ink, 0.25f); outlineAmbientShadowColor = alpha(Pal.ink, 0.15f)
+    setPadding(dpi(pad), dpi(pad), dpi(pad), dpi(pad))
+}
+
+enum class Btn { RED, BLACK, OUTLINE, TEXT }
+
+fun Context.btn(t: String, kind: Btn = Btn.BLACK, click: () -> Unit) =
+    label(t, 15f, when (kind) { Btn.RED -> Color.WHITE; Btn.BLACK -> Pal.onInk; else -> Pal.ink }, Fonts.bold).apply {
+        gravity = Gravity.CENTER; setPadding(dpi(18), dpi(13), dpi(18), dpi(13))
+        val body = when (kind) {
+            Btn.RED -> shape(Pal.red, dp(26f)); Btn.BLACK -> shape(Pal.ink, dp(26f))
+            Btn.OUTLINE -> shape(0, dp(26f), dpi(2), Pal.ink); Btn.TEXT -> null
+        }
+        background = ripple(body, dp(26f))
+        setOnClickListener { click() }
+    }
+
+@Suppress("DEPRECATION")
+fun Activity.studioWindow() {
+    window.statusBarColor = Color.TRANSPARENT
+    window.navigationBarColor = Pal.bg
+    window.setBackgroundDrawable(ColorDrawable(Pal.bg))
+    var f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    if (!Pal.dark) f = f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    window.decorView.systemUiVisibility = f
+}
+
+fun Context.scrim() = View(this).apply {
+    background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Pal.bg, alpha(Pal.bg, 0.92f), alpha(Pal.bg, 0f)))
+}
+
+fun Activity.openSheet(): Pair<Dialog, LinearLayout> {
+    val dlg = Dialog(this)
+    val r = dp(28f)
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dpi(22), dpi(10), dpi(22), dpi(26))
+        background = GradientDrawable().apply { setColor(Pal.card); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+    }
+    box.addView(View(this).apply { background = shape(Pal.line, dp(2f)) }, lin(dpi(38), dpi(4)).apply { bottomMargin = dpi(18) })
+    dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dlg.setContentView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) })
+    dlg.window!!.apply {
+        setBackgroundDrawable(ColorDrawable(0)); setLayout(MATCH, WRAP); setGravity(Gravity.BOTTOM)
+        setWindowAnimations(android.R.style.Animation_InputMethod); setDimAmount(0.4f)
+    }
+    return dlg to box
+}
+
+fun Activity.ask(title: String, msg: String, yes: String, no: String?, onNo: () -> Unit = {}, onYes: () -> Unit) {
+    val (dlg, box) = openSheet()
+    box.addView(label(title, 24f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER })
+    box.addView(label(msg, 15f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
+        lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+    box.addView(btn(yes, Btn.RED) { dlg.dismiss(); onYes() }, lin(MATCH, WRAP).apply { topMargin = dpi(22) })
+    if (no != null) box.addView(btn(no, Btn.OUTLINE) { dlg.dismiss(); onNo() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+    dlg.setOnCancelListener { onNo() }
+    dlg.show()
+}
+
+fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List<Pair<String, String>>, repo: String) {
+    val (dlg, box) = openSheet()
+    box.addView(ImageView(this).apply { setImageResource(applicationInfo.icon) }, lin(dpi(68), dpi(68)))
+    box.addView(label(name, 28f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(8) })
+    val ver = packageManager.getPackageInfo(packageName, 0).versionName
+    box.addView(caps("Version $ver", Pal.red))
+    box.addView(hand(tagline, 22f), lin(WRAP, WRAP).apply { topMargin = dpi(6) })
+    box.addView(label(blurb, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
+        lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+    box.addView(View(this), lin(1, dpi(14)))
+    val all = listOf("MADE BY" to "STAR (Primeline) · Uganda 🇺🇬", "PART OF" to "The OWO apps") + rows +
+        listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)", "SOURCE" to "github.com/$repo")
+    for ((k, v) in all) {
+        box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
+        val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11)) }
+        r.addView(caps(k), lin(dpi(92), WRAP))
+        r.addView(label(v, 14f, if (k == "SOURCE") Pal.red else Pal.ink), lin(0, WRAP, 1f))
+        if (k == "SOURCE") r.setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo"))) }
+        box.addView(r, lin(MATCH, WRAP))
+    }
+    box.addView(btn("Close") { dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+    dlg.show()
+}

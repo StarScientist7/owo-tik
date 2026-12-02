@@ -1,27 +1,26 @@
-# ◢ OWO//TIK
+# OWO TIK
 
-**A sci-fi video / audio / picture downloader for Android that tells you what a download will cost *before* it uses your data.**
+**A video / audio / picture downloader for Android that tells you what a download will cost *before* it uses your data.** *Grab it, keep it.*
 
 Built for people on phone hotspots and data bundles, where every MB counts.
 
 <p align="center">
-  <img src="docs/screens/cyber.png" width="19%"> <img src="docs/screens/terminal.png" width="19%">
-  <img src="docs/screens/synth.png" width="19%"> <img src="docs/screens/ice.png" width="19%">
-  <img src="docs/screens/crimson.png" width="19%">
+  <img src="docs/screens/light.png" width="36%"> &nbsp; <img src="docs/screens/dark.png" width="36%">
 </p>
+
+Part of the **OWO** family, alongside [OWO Volt](https://github.com/StarScientist7/owo-volt) and [OWO Planner](https://github.com/StarScientist7/owo-planner).
 
 ## Why
 
 Most downloaders start pulling the file as soon as you tap. On a 1 GB bundle, that's a gamble. OWO TIK asks the site first and shows you:
 
 ```
-🎞  Pharrell Williams - Happy (Official Video)
-⏱  Length: 4:00
-📺 Quality: 1080p
-📶 Data: ≈ 54.9 MB
+Pharrell Williams - Happy (Official Video)
+Length 4:00  ·  1080p
+≈ 54.9 MB   data it will use
 ```
 
-Too much? Tap **LOWER** for 720p / 480p / 360p and see the new size. On mobile data, **[Q] QUEUE FOR FREE WI-FI** saves the link and downloads it by itself the next time you're on unmetered Wi-Fi.
+Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile data, **Queue it for free Wi-Fi** saves the link and downloads it by itself the next time you're on unmetered Wi-Fi.
 
 ## Features
 
@@ -30,10 +29,12 @@ Too much? Tap **LOWER** for 720p / 480p / 360p and see the new size. On mobile d
 - **Data preview** before every download, with step-down quality
 - **"You already downloaded this"** warning, even when the link looks different (`youtu.be`, `?si=` tracking, Shorts…)
 - **Unmetered-Wi-Fi queue**: uses Android's JobScheduler; half-finished downloads resume instead of starting over
-- Live progress bar with speed and ETA, runs in the background, with ▶ OPEN when done
+- Live progress with speed and ETA, runs in the background, with **Open** when done
 - Saves to `Movies/`, `Music/`, `Pictures/` → `OWO TIK`, so your gallery and music player see the files
-- **5 theme packs** (CYBER, TERMINAL, SYNTHWAVE, ICE, CRIMSON) with a live animated background (or STILL to save battery)
-- **UPDATE yt-dlp** button: when a site changes and downloads break, one tap fixes it
+- **A media lab look:** video is a **film strip** that rolls while it downloads, audio is a **vinyl record** that spins with its cover art while the tonearm glides inward, and a picture is a **Polaroid** that develops from grey to colour
+- **Your shelf:** recent downloads as reels, records and Polaroids with real thumbnails; tap one to open it
+- Follows the phone's light / dark mode
+- **Update yt-dlp** button: when a site changes and downloads break, one tap fixes it
 - Works with [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
 
 ## Install
@@ -67,5 +68,6 @@ OWO TIK is for content you have the right to download: your own uploads, Creativ
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense)
 - [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) (GPL-3.0)
 - FFmpeg, Python
+- Fonts: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) and [Caveat](https://github.com/googlefonts/caveat) (SIL Open Font Licence 1.1, see `app/src/main/assets/fonts/OFL.txt`)
 
 OWO TIK is free software under the **GNU GPL v3.0**. See [LICENSE](LICENSE).

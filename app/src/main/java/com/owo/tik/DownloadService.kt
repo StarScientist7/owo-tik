@@ -37,6 +37,7 @@ class DownloadService : Service() {
             var last = 0L
             val nm = getSystemService(NotificationManager::class.java)
             try {
+                Bus.kind = kind
                 Bus.progress(-1f, "", title)
                 val saved = Tik.download(this, kind, h, url, job) { p, line ->
                     val now = System.currentTimeMillis()
@@ -44,8 +45,8 @@ class DownloadService : Service() {
                     if (now - last > 700) { last = now
                         nm.notify(NOTE_FG, progressNote(this, title, p, job)) }
                 }
-                Tik.addHistory(this, kind, key, title)
                 Bus.saved = saved.firstOrNull { !it.mime.startsWith("image/") || kind == "picture" }
+                Tik.addHistory(this, kind, key, title, Bus.saved?.uri)
                 done(this, "✅ Saved to ${Tik.folderFor(kind)} · tap to open", title, Bus.saved)
                 Bus.post("✅ SAVED → ${saved.joinToString("\n") { it.name }}")
             } catch (e: Exception) {
@@ -116,6 +117,9 @@ object Bus {
     @Volatile var last: String = ""
     @Volatile var active = false
     @Volatile var saved: Tik.Saved? = null
+    @Volatile var kind = "video"
+    /** preview picture of what's downloading (set by the screen when it knows one) */
+    @Volatile var thumb: android.graphics.Bitmap? = null
     @Volatile var lastP = -1f; @Volatile var lastInfo = ""; @Volatile var lastTitle = ""
     private val main = Handler(Looper.getMainLooper())
     private val rx = Regex("""at\s+(\S+/s)(?:.*ETA\s+(\S+))?""")

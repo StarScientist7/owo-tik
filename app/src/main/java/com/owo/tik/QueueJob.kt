@@ -26,7 +26,7 @@ class QueueJob : JobService() {
                     try {
                         val probe = if (k == "picture") null else Tik.probe(this, k, 1080, url)
                         val s = Tik.download(this, k, 1080, url, id, keepPartial = true) { _, _ -> }.firstOrNull()
-                        Tik.addHistory(this, k, probe?.key?.ifBlank { null } ?: Tik.urlKey(url), probe?.title ?: url)
+                        Tik.addHistory(this, k, probe?.key?.ifBlank { null } ?: Tik.urlKey(url), probe?.title ?: url, s?.uri)
                         DownloadService.done(this, "✅ Queued $k saved to ${Tik.folderFor(k)}", probe?.title ?: url, s)
                         ok = true; break
                     } catch (e: Exception) { why = e.message ?: "error"; if (stopped) return@Thread }

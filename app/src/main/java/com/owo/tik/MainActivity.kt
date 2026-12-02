@@ -1,185 +1,231 @@
+@file:Suppress("DEPRECATION")
+
 package com.owo.tik
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
+import android.util.LruCache
+import android.util.Size
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+
+/** the red "record" dot by the title: glows and pulses while something downloads */
+class RecDot(c: Context) : View(c) {
+    var live = false
+        set(v) { field = v; invalidate() }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dpi(22), context.dpi(22))
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f; val r = context.dp(6f)
+        if (live) {
+            val t = (System.currentTimeMillis() % 1200) / 1200f
+            p.color = alpha(Pal.red, 0.35f * (1 - t)); c.drawCircle(cx, cy, r * (1 + t * 0.8f), p)
+            postInvalidateOnAnimation()
+        }
+        p.color = Pal.red; c.drawCircle(cx, cy, r, p)
+    }
+}
 
 class MainActivity : Activity() {
     private lateinit var link: EditText
     private lateinit var net: TextView
-    private lateinit var panel: TextView
     private lateinit var status: TextView
-    private lateinit var actions: LinearLayout
-    private lateinit var btnGo: Button
-    private lateinit var btnLower: Button
-    private lateinit var btnQueue: Button
+    private lateinit var btnPaste: TextView
+    private lateinit var btnQueue: TextView
     private lateinit var ver: TextView
-    private lateinit var progBox: LinearLayout
-    private lateinit var progTitle: TextView
-    private lateinit var bar: HudProgress
-    private lateinit var progInfo: TextView
-    private lateinit var btnOpen: Button
-    private lateinit var btnPaste: Button
-    private val buttons = mutableListOf<View>()
+    private lateinit var dot: RecDot
+    // preview
+    private lateinit var preview: LinearLayout
+    private lateinit var pArt: MediaArt
+    private lateinit var pTitle: TextView
+    private lateinit var pInfo: TextView
+    private lateinit var pData: TextView
+    private lateinit var btnGo: TextView
+    private lateinit var btnLower: TextView
+    // progress
+    private lateinit var prog: LinearLayout
+    private lateinit var gArt: MediaArt
+    private lateinit var gTitle: TextView
+    private lateinit var gInfo: TextView
+    private lateinit var gFill: View
+    private lateinit var btnOpen: TextView
+    // shelf
+    private lateinit var shelf: LinearLayout
+    private val thumbs = LruCache<String, Bitmap>(40)
+    private val loader = Executors.newFixedThreadPool(2)
+
     private var lastClip = ""
-
-    // the current choice
+    private var previewThumb: Bitmap? = null
     private var kind = ""; private var h = 1080; private var url = ""; private var title = ""; private var key = ""
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun lp(hgt: Int = -2, top: Int = 10) = LinearLayout.LayoutParams(-1, hgt).apply { topMargin = dp(top) }
+    private var recheck = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        Hud.load(this)
-        window.statusBarColor = Hud.BG; window.navigationBarColor = Hud.BG
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Hud.BG))
+        Pal.load(this); Fonts.load(this)
+        studioWindow()
         val frame = FrameLayout(this)
-        frame.addView(LiveBg(this))
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(28), dp(22), dp(20)) }
-        val titleTv = Hud.text(this, "◢ OWO//TIK", 32f, Hud.CYAN, glow = true, bold = true)
-        root.addView(titleTv); Fx.neon(titleTv, Hud.CYAN)
-        val sub = Hud.text(this, "VIDEO · AUDIO · PICTURE DOWNLOADER", 11f, Hud.DIM).apply { letterSpacing = 0.15f }
-        root.addView(sub)
-        val rule = View(this).apply { setBackgroundColor(Hud.a(Hud.CYAN, 0x88)); pivotX = 0f }
-        root.addView(rule, lp(dp(1), 12))
-        net = Hud.text(this, "", 12f, Hud.MAGENTA).apply { letterSpacing = 0.08f }
-        root.addView(net, lp(top = 8))
-
-        link = EditText(this).apply {
-            hint = "paste TikTok / YouTube link"; setHintTextColor(Hud.DIM); setTextColor(Hud.TEXT)
-            typeface = Hud.MONO; textSize = 14f; isSingleLine = true
-            inputType = InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_DONE
-            background = Hud.panel(context); setPadding(dp(12), dp(12), dp(12), dp(12))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        frame.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; clipToPadding = false; addView(col) },
+            FrameLayout.LayoutParams(MATCH, MATCH))
+        val scrim = scrim(); frame.addView(scrim, FrameLayout.LayoutParams(MATCH, 0))
+        frame.setOnApplyWindowInsetsListener { _, ins ->
+            col.setPadding(dpi(20), dpi(22) + ins.systemWindowInsetTop, dpi(20), dpi(36))
+            scrim.layoutParams = scrim.layoutParams.apply { height = ins.systemWindowInsetTop + dpi(16) }
+            ins
         }
-        btnPaste = Hud.button(this, "PASTE", Hud.Style.NEON).apply { textSize = 12f; setPadding(0, 0, 0, 0)
-            setOnClickListener { pasteOrClear() } }
+
+        // header
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        dot = RecDot(this); top.addView(dot)
+        top.addView(label("OWO TIK", 34f, Pal.ink, Fonts.bold).apply { letterSpacing = -0.02f },
+            lin(0, WRAP, 1f).apply { leftMargin = dpi(6) })
+        top.addView(label("i", 16f, Pal.ink, Fonts.bold).apply {
+            gravity = Gravity.CENTER; contentDescription = "About"
+            background = ripple(shape(0, dp(18f), dpi(2), Pal.ink), dp(18f)); setOnClickListener { about() }
+        }, lin(dpi(36), dpi(36)))
+        col.addView(top, lin(MATCH, WRAP))
+        col.addView(hand("grab it, keep it.", 26f, Pal.muted), lin(WRAP, WRAP).apply { leftMargin = dpi(4) })
+        net = label("", 13f, Pal.ink, Fonts.medium).apply { setPadding(dpi(12), dpi(6), dpi(12), dpi(6)) }
+        col.addView(net, lin(WRAP, WRAP).apply { topMargin = dpi(10) })
+
+        // link box
+        val lc = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        card(lc, 8)
+        link = EditText(this).apply {
+            hint = "Paste a TikTok or YouTube link"; setHintTextColor(Pal.muted); setTextColor(Pal.ink)
+            typeface = Fonts.regular; textSize = 15f; isSingleLine = true; background = null
+            inputType = InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_DONE
+            setPadding(dpi(10), dpi(10), dpi(6), dpi(10))
+        }
+        btnPaste = btn("Paste") { pasteOrClear() }.apply { textSize = 14f; setPadding(dpi(16), dpi(10), dpi(16), dpi(10)) }
         link.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { btnPaste.text = if (e.isNullOrBlank()) "PASTE" else "✕" }
+            override fun afterTextChanged(e: android.text.Editable?) { btnPaste.text = if (e.isNullOrBlank()) "Paste" else "✕" }
             override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
         })
-        val linkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = android.view.Gravity.CENTER_VERTICAL }
-        linkRow.addView(link, LinearLayout.LayoutParams(0, dp(50), 1f))
-        linkRow.addView(btnPaste, LinearLayout.LayoutParams(dp(74), dp(50)).apply { marginStart = dp(8) })
-        root.addView(linkRow, lp(top = 12))
+        lc.addView(link, lin(0, WRAP, 1f)); lc.addView(btnPaste)
+        col.addView(lc, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
 
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(Hud.button(this, "[1] VIDEO · 1080p MP4", Hud.Style.NEON).apply {
-            setOnClickListener { check("video", 1080) } }, lp(dp(54), 12))
-        col.addView(Hud.button(this, "[2] AUDIO · MP3 + COVER", Hud.Style.NEON).apply {
-            setOnClickListener { check("audio", 0) } }, lp(dp(54)))
-        col.addView(Hud.button(this, "[3] PICTURE · FULL QUALITY", Hud.Style.NEON).apply {
-            setOnClickListener { check("picture", 0) } }, lp(dp(54)))
-        btnQueue = Hud.button(this, "[Q] QUEUE FOR FREE WI-FI", Hud.Style.ACCENT).apply {
-            textSize = 14f; setOnClickListener { queueIt() } }
-        col.addView(btnQueue, lp(dp(48)))
+        // the three formats
+        col.addView(caps("What do you want?"), lin(MATCH, WRAP).apply { topMargin = dpi(22); bottomMargin = dpi(10) })
+        val formats = LinearLayout(this)
+        listOf(Triple("video", "Video", "1080p MP4"), Triple("audio", "Audio", "MP3 + cover"), Triple("picture", "Picture", "Full quality"))
+            .forEachIndexed { i, (k, name, sub) ->
+                val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+                card(t, 12)
+                t.background = ripple(shape(Pal.card, dp(22f)), dp(22f))
+                t.addView(MediaArt(this, k), lin(MATCH, dpi(70)))
+                t.addView(label(name, 16f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(10) })
+                t.addView(label(sub, 12f, Pal.muted))
+                t.setOnClickListener { tap(it); check(k, if (k == "video") 1080 else 0) }
+                formats.addView(t, lin(0, WRAP, 1f).apply { if (i > 0) leftMargin = dpi(6); if (i < 2) rightMargin = dpi(6) })
+            }
+        col.addView(formats, lin(MATCH, WRAP))
+        btnQueue = btn("Queue it for free Wi-Fi", Btn.OUTLINE) { queueIt() }
+        col.addView(btnQueue, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
 
-        panel = Hud.text(this, "", 14f).apply {
-            background = Hud.panel(context); setPadding(dp(14), dp(12), dp(14), dp(12)); visibility = View.GONE
-            setLineSpacing(0f, 1.25f) }
-        col.addView(panel, lp(top = 14))
-        actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; visibility = View.GONE }
-        btnGo = Hud.button(this, "DOWNLOAD", Hud.Style.SOLID).apply { textSize = 14f; setOnClickListener { go() } }
-        btnLower = Hud.button(this, "LOWER", Hud.Style.NEON).apply { textSize = 14f; setOnClickListener { lower() } }
-        val btnNo = Hud.button(this, "NO", Hud.Style.ACCENT).apply { textSize = 14f; setOnClickListener { cancelChoice("Cancelled - nothing downloaded.") } }
-        for ((v, w) in listOf(btnGo to 1.4f, btnLower to 1f, btnNo to 0.8f))
-            actions.addView(v, LinearLayout.LayoutParams(0, dp(50), w).apply { marginEnd = dp(6) })
-        col.addView(actions, lp(top = 10))
+        // preview card: what it would download, and how much data
+        preview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE }
+        card(preview, 18)
+        pArt = MediaArt(this, "video"); preview.addView(pArt, lin(MATCH, dpi(150)))
+        pTitle = label("", 18f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER; maxLines = 3 }
+        preview.addView(pTitle, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        pInfo = label("", 13.5f, Pal.muted).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) }
+        preview.addView(pInfo, lin(MATCH, WRAP).apply { topMargin = dpi(4) })
+        pData = label("", 26f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER }
+        preview.addView(pData, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        preview.addView(caps("data it will use").apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
+        val acts = LinearLayout(this)
+        btnGo = btn("Download", Btn.RED) { go() }
+        btnLower = btn("Lower", Btn.OUTLINE) { lower() }
+        acts.addView(btnGo, lin(0, WRAP, 1.4f).apply { rightMargin = dpi(6) })
+        acts.addView(btnLower, lin(0, WRAP, 1f).apply { rightMargin = dpi(6) })
+        acts.addView(btn("No", Btn.TEXT) { cancelChoice("Cancelled. Nothing downloaded.") }, lin(0, WRAP, 0.7f))
+        preview.addView(acts, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        col.addView(preview, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
 
-        // live download progress
-        progBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            background = Hud.panel(context); setPadding(dp(14), dp(10), dp(14), dp(12)) }
-        progTitle = Hud.text(this, "", 12f, Hud.TEXT).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
-        bar = HudProgress(this)
-        progInfo = Hud.text(this, "", 12f, Hud.CYAN).apply { setPadding(0, dp(6), 0, 0) }
-        progBox.addView(progTitle)
-        progBox.addView(bar, lp(dp(22), 8))
-        progBox.addView(progInfo)
-        btnOpen = Hud.button(this, "▶ OPEN", Hud.Style.SOLID).apply { textSize = 14f; visibility = View.GONE
-            setOnClickListener { Bus.saved?.let { s -> try { startActivity(DownloadService.openIntent(s)) }
-                catch (e: Exception) { say("⚠ no app on this phone can open ${s.mime}") } } } }
-        progBox.addView(btnOpen, lp(dp(46), 10))
-        col.addView(progBox, lp(top = 14))
+        // live progress: the reel rolls, the record spins, the Polaroid develops
+        prog = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE }
+        card(prog, 18)
+        gArt = MediaArt(this, "video"); prog.addView(gArt, lin(MATCH, dpi(170)))
+        gTitle = label("", 16f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER; isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END }
+        prog.addView(gTitle, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        val bar = FrameLayout(this).apply { background = shape(alpha(Pal.red, 0.14f), dp(2f)) }
+        gFill = View(this).apply { background = shape(Pal.red, dp(2f)); pivotX = 0f; scaleX = 0f }
+        bar.addView(gFill, FrameLayout.LayoutParams(MATCH, MATCH))
+        prog.addView(bar, lin(MATCH, dpi(4)).apply { topMargin = dpi(12) })
+        gInfo = label("", 13.5f, Pal.muted, Fonts.medium).apply { gravity = Gravity.CENTER }
+        prog.addView(gInfo, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        btnOpen = btn("Open") { Bus.saved?.let { s -> try { startActivity(DownloadService.openIntent(s)) }
+            catch (e: Exception) { say("No app on this phone can open ${s.mime}") } } }.apply { visibility = View.GONE }
+        prog.addView(btnOpen, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        col.addView(prog, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
 
-        status = Hud.text(this, "", 13f, Hud.CYAN).apply { setPadding(0, dp(10), 0, 0) }
-        col.addView(status)
-        root.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        status = label("", 14f, Pal.muted).apply { setLineSpacing(0f, 1.25f) }
+        col.addView(status, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
 
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
-        bottom.addView(Hud.button(this, "HISTORY", Hud.Style.NEON).apply { textSize = 13f; setOnClickListener { showHistory() } },
-            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(8) })
-        bottom.addView(Hud.button(this, "THEME", Hud.Style.ACCENT).apply { textSize = 13f; setOnClickListener { pickTheme() } },
-            LinearLayout.LayoutParams(0, dp(46), 0.8f).apply { marginEnd = dp(8) })
-        bottom.addView(Hud.button(this, "UPDATE yt-dlp", Hud.Style.NEON).apply { textSize = 13f; setOnClickListener { updateYtdlp() } },
-            LinearLayout.LayoutParams(0, dp(46), 1.2f))
-        root.addView(bottom, lp(top = 8))
-        ver = Hud.text(this, "yt-dlp: booting engine…", 10f, Hud.DIM).apply { setPadding(0, dp(6), 0, 0) }
-        root.addView(ver)
-        frame.addView(root)
+        // the shelf: your downloads as reels, records and Polaroids
+        val sh = LinearLayout(this).apply { gravity = Gravity.BOTTOM }
+        sh.addView(caps("Your shelf"), lin(0, WRAP, 1f))
+        sh.addView(hand("newest first", 18f, Pal.muted))
+        col.addView(sh, lin(MATCH, WRAP).apply { topMargin = dpi(26); bottomMargin = dpi(8) })
+        shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(shelf, lin(MATCH, WRAP))
+
+        val foot = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        ver = label("yt-dlp: starting the engine…", 12.5f, Pal.muted)
+        foot.addView(ver, lin(0, WRAP, 1f))
+        foot.addView(btn("Update yt-dlp", Btn.OUTLINE) { updateYtdlp() }.apply { textSize = 13f; setPadding(dpi(14), dpi(9), dpi(14), dpi(9)) })
+        col.addView(foot, lin(MATCH, WRAP).apply { topMargin = dpi(24) })
+
         setContentView(frame)
-
-        for (i in 0 until col.childCount) (col.getChildAt(i) as? android.widget.Button)?.let { buttons += it }
-        for (i in 0 until actions.childCount) buttons += actions.getChildAt(i)
-        for (i in 0 until bottom.childCount) buttons += bottom.getChildAt(i)
-        buttons += btnPaste; buttons += btnOpen
-        buttons.forEach { Fx.press(it)
-            (it as? Button)?.let { bt -> val sp = (bt.textSize / resources.displayMetrics.scaledDensity).toInt()
-                bt.setAutoSizeTextTypeUniformWithConfiguration(8, sp.coerceAtLeast(9), 1, android.util.TypedValue.COMPLEX_UNIT_SP) } }
-        Fx.enter(titleTv, sub, net, linkRow, *(0 until 4).map { col.getChildAt(it) }.toTypedArray(), bottom, ver)
-        rule.scaleX = 0f; rule.animate().scaleX(1f).setStartDelay(150).setDuration(700).start()
-
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        // first start unpacks python + yt-dlp (a few seconds)
-        thread { val v = Tik.version(this); runOnUiThread { ver.text = "yt-dlp $v" } }
+        thread { val v = Tik.version(this); runOnUiThread { ver.text = "yt-dlp $v" } }   // first start unpacks python + yt-dlp
         takeShared(intent)
         if (Tik.queue(this).isNotEmpty()) QueueJob.schedule(this)   // safety net: re-arm the queue
     }
+
+    private fun tap(v: View) = v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); takeShared(i) }
 
     /** TikTok/YouTube Share button -> link goes straight into the box */
     private fun takeShared(i: Intent?) {
         if (i?.action != Intent.ACTION_SEND) return
-        Tik.findLink(i.getStringExtra(Intent.EXTRA_TEXT))?.let { link.setText(it); lastClip = it; cancelChoice("📥 link received - pick 1, 2 or 3") }
+        Tik.findLink(i.getStringExtra(Intent.EXTRA_TEXT))?.let { link.setText(it); lastClip = it; cancelChoice("Link received. Pick video, audio or picture.") }
     }
 
     override fun onResume() {
         super.onResume()
-        refreshNet()
-        Bus.listener = { s -> say(s); endProgress(s) }
+        refreshNet(); refreshShelf()
+        Bus.listener = { s -> say(s); endProgress(s); refreshShelf() }
         Bus.onProgress = { p, info, t -> progress(p, info, t) }
         if (Bus.active) progress(Bus.lastP, Bus.lastInfo, Bus.lastTitle)
-        else if (Bus.last.isNotBlank()) { say(Bus.last); progBox.visibility = View.GONE }
+        else if (Bus.last.isNotBlank()) { say(Bus.last); prog.visibility = View.GONE }
     }
 
     override fun onPause() { Bus.listener = null; Bus.onProgress = null; super.onPause() }
-
-    private fun endProgress(s: String) {
-        if (progBox.visibility != View.VISIBLE || progTitle.text.startsWith("🔎")) return
-        val ok = s.startsWith("✅")
-        bar.color = if (ok) Hud.CYAN else Hud.MAGENTA; bar.set(if (ok) 100f else bar.let { Bus.lastP.coerceAtLeast(0f) })
-        progInfo.text = if (ok) "100%  ·  DONE ✓" else "stopped"
-        if (ok && Bus.saved != null) { Fx.show(btnOpen)
-            if (android.os.Build.VERSION.SDK_INT >= 30) progBox.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }
-        progBox.animate().alpha(0.4f).setDuration(120).withEndAction { progBox.animate().alpha(1f).setDuration(120).start() }.start()
-        if (!ok) progBox.postDelayed({ if (!Bus.active) Fx.hide(progBox) }, 3500)   // success: stays, with ▶ OPEN
-    }
 
     /** Android only lets apps read the clipboard while focused */
     override fun onWindowFocusChanged(f: Boolean) {
@@ -187,112 +233,124 @@ class MainActivity : Activity() {
         if (!f) return
         val cm = getSystemService(ClipboardManager::class.java)
         val c = Tik.findLink(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
-        if (c != null && c != lastClip && link.text.isBlank()) { link.setText(c); say("📋 link from your clipboard") }
+        if (c != null && c != lastClip && link.text.isBlank()) { link.setText(c); say("Link from your clipboard.") }
         if (c != null) lastClip = c
     }
 
-    private fun say(s: String) = Fx.type(status, s)
+    private fun say(s: String) {
+        status.text = s.replace("✅ SAVED → ", "Saved ✓  ").replace("❌ FAILED: ", "Failed: ").replace("\n› ", "\n")
+            .replace("✖ cancelled - partial data was used", "Cancelled. Some data was already used.")
+    }
 
-    private fun progress(p: Float, info: String, title: String) {
-        Fx.show(progBox); bar.color = Hud.CYAN; bar.set(p); btnOpen.visibility = View.GONE
-        progTitle.text = "⬇ $title"
-        progInfo.text = if (p < 0) "starting…" else "%.0f%%".format(p) + if (info.isNotBlank()) "  ·  $info" else ""
+    private fun progress(p: Float, info: String, t: String) {
+        if (prog.visibility != View.VISIBLE) { prog.visibility = View.VISIBLE; prog.alpha = 0f; prog.animate().alpha(1f).setDuration(250).start() }
+        if (gArt.kind != Bus.kind || p < 0) {
+            gArt.kind = Bus.kind
+            gArt.bmp = if (Bus.kind == "picture") null else Bus.thumb
+            if (Bus.kind == "picture") gArt.undeveloped()
+        }
+        gArt.spinning = true; gArt.progress = p; dot.live = true
+        btnOpen.visibility = View.GONE
+        gTitle.text = t
+        gFill.scaleX = (p.coerceAtLeast(0f) / 100f)
+        val verb = when (Bus.kind) { "audio" -> "Spinning up"; "picture" -> "Developing"; else -> "Rolling" }
+        gInfo.text = if (p < 0) "$verb…" else "%.0f%%".format(p) + if (info.isNotBlank()) "  ·  $info" else ""
+    }
+
+    private fun endProgress(s: String) {
+        dot.live = false
+        if (prog.visibility != View.VISIBLE) return
+        val ok = s.startsWith("✅")
+        gArt.spinning = false; gArt.progress = -2f
+        if (ok) {
+            gFill.scaleX = 1f; gInfo.text = "Saved to ${Tik.folderFor(gArt.kind)} ✓"
+            Bus.saved?.let { sv ->
+                btnOpen.visibility = View.VISIBLE
+                if (gArt.kind == "picture" || gArt.bmp == null) loader.execute {
+                    val bm = try { contentResolver.loadThumbnail(sv.uri, Size(600, 600), null) } catch (e: Exception) { null }
+                    runOnUiThread { if (bm != null) { gArt.bmp = bm; if (gArt.kind == "picture") gArt.developIn() } }
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) prog.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        } else {
+            gInfo.text = "Stopped"
+            prog.postDelayed({ if (!Bus.active) prog.visibility = View.GONE }, 3500)
+        }
     }
 
     private fun pasteOrClear() {
         if (link.text.isNotBlank()) { link.setText(""); cancelChoice(""); return }
         val cm = getSystemService(ClipboardManager::class.java)
         val c = Tik.findLink(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
-        if (c != null) { link.setText(c); lastClip = c; say("📋 pasted - pick 1, 2 or 3") } else say("⚠ no link on the clipboard")
-    }
-
-    private fun pickTheme() {
-        val cur = Hud.theme.id
-        val items = Themes.all.map { t ->
-            android.text.SpannableStringBuilder().apply {
-                append("■", android.text.style.ForegroundColorSpan(t.main), 0)
-                append("■ ", android.text.style.ForegroundColorSpan(t.accent), 0)
-                append((if (t.id == cur) "▸ " else "") + t.name, android.text.style.ForegroundColorSpan(t.main), 0)
-                append("\n   " + t.tag, android.text.style.ForegroundColorSpan(t.dim), 0)
-            } as CharSequence
-        }.toMutableList()
-        val live = Themes.live(this)
-        items += android.text.SpannableString(if (live) "◐ Background: LIVE  (tap for STILL - saves battery)" else "◑ Background: STILL  (tap for LIVE)")
-        Hud.show(AlertDialog.Builder(this, R.style.Theme_OwoTik_Dialog).setTitle("THEME PACK")
-            .setItems(items.toTypedArray()) { _, w ->
-                if (w < Themes.all.size) Themes.set(this, Themes.all[w].id) else Themes.setLive(this, !live)
-                recreate()
-            })
+        if (c != null) { link.setText(c); lastClip = c; say("Pasted. Pick video, audio or picture.") } else say("No link on the clipboard.")
     }
 
     private fun refreshNet() {
         val m = Tik.isMetered(this)
-        net.text = if (m) "NET ▸ METERED ⚠ downloads cost data" else "NET ▸ UNMETERED ✓"
-        net.setTextColor(if (m) Hud.MAGENTA else Hud.CYAN)
+        net.text = if (m) "●  Mobile data: downloads cost data" else "●  Free Wi-Fi: download away"
+        net.setTextColor(if (m) Pal.red else Pal.green)
+        net.background = shape(alpha(if (m) Pal.red else Pal.green, 0.10f), dp(16f))
         btnQueue.visibility = if (m) View.VISIBLE else View.GONE
     }
 
     private fun currentLink(): String? {
         val u = Tik.findLink(link.text.toString())
-        if (u == null) say("⚠ paste a link first")
+        if (u == null) say("Paste a link first.")
         return u
     }
 
-    private fun cancelChoice(msg: String) {
-        kind = ""; Fx.hide(panel); Fx.hide(actions); say(msg)
-    }
-
-    private var recheck = false
+    private fun cancelChoice(msg: String) { kind = ""; preview.visibility = View.GONE; say(msg) }
 
     private fun check(k: String, height: Int, lowering: Boolean = false) {
         recheck = lowering
         val u = currentLink() ?: return
         refreshNet()
-        kind = k; h = height; url = u; title = ""; key = ""
-        actions.visibility = View.GONE; panel.visibility = View.GONE
-        say("🔎 checking how much data this will use…")
-        if (!Bus.active) { Fx.show(progBox); bar.color = Hud.MAGENTA; bar.set(-1f)
-            progTitle.text = "🔎 scanning link"; progInfo.text = "asking the site what it would send…" }
+        kind = k; h = height; url = u; title = ""; key = ""; previewThumb = null
+        preview.visibility = View.VISIBLE
+        pArt.kind = k; pArt.bmp = null; pArt.spinning = true; pArt.progress = -2f; pArt.caption = ""
+        if (k == "picture") pArt.undeveloped()
+        pTitle.text = "Checking the link…"; pInfo.text = "asking the site what it would send"; pData.text = "…"
+        btnGo.visibility = View.GONE; btnLower.visibility = View.GONE
+        say("")
         thread {
             if (k == "picture") {
                 val p = Tik.pictureCheck(u)
                 val host = u.substringAfter("://").substringBefore('/').removePrefix("www.")
-                val txt = if (p.url != null) buildString {
-                    if (p.upgraded) append("⬆ found a bigger original of this picture\n")
-                    append("🖼  Picture (${p.ctype})\n")
-                    append("📶 Data: ${p.bytes?.let { "≈ " + Tik.fmtSize(it) } ?: "unknown"}")
-                } else "ℹ no full picture found in the post -\n   will get the largest cover picture instead\n📶 Data: small (one picture)"
-                runOnUiThread { title = host; key = Tik.urlKey(u); show(txt) }
+                runOnUiThread {
+                    title = host; key = Tik.urlKey(u)
+                    show(host, if (p.url != null) (if (p.upgraded) "Found a bigger original · " else "") + p.ctype
+                        else "No full picture in the post: the largest cover picture instead",
+                        p.bytes?.let { "≈ " + Tik.fmtSize(it) } ?: if (p.url == null) "small" else "unknown")
+                }
             } else {
                 val p = Tik.probe(this, k, height, u)
-                val txt = if (p == null) "⚠ couldn't check the size\n   (a download may still work)" else buildString {
-                    append("🎞  ${p.title}\n")
-                    if (p.dur > 0) append("⏱  Length: ${Tik.fmtTime(p.dur)}\n")
-                    if (k == "video" && p.height != null) append("📺 Quality: ${p.height}p\n")
-                    append("📶 Data: ${p.bytes?.let { "≈ " + Tik.fmtSize(it) } ?: "unknown (site doesn't say)"}")
-                    if (k == "audio" && p.dur > 0) append("\n💾 MP3 on disk: ≈ ${Tik.fmtSize(p.dur * 245000L / 8)}")
+                val bm = p?.thumb?.takeIf { it.isNotBlank() }?.let { Tik.fetchBitmap(it) }
+                runOnUiThread {
+                    title = p?.title ?: u; key = p?.key?.ifBlank { null } ?: Tik.urlKey(u)
+                    previewThumb = bm; pArt.bmp = bm
+                    val info = if (p == null) "Couldn't check the size (a download may still work)" else buildString {
+                        if (p.dur > 0) append("Length ${Tik.fmtTime(p.dur)}")
+                        if (k == "video" && p.height != null) append("  ·  ${p.height}p")
+                        if (k == "audio" && p.dur > 0) append("  ·  MP3 ≈ ${Tik.fmtSize(p.dur * 245000L / 8)} on disk")
+                    }
+                    show(p?.title ?: u, info, p?.bytes?.let { "≈ " + Tik.fmtSize(it) } ?: "unknown")
                 }
-                runOnUiThread { title = p?.title ?: u; key = p?.key?.ifBlank { null } ?: Tik.urlKey(u); show(txt) }
             }
         }
     }
 
-    private fun show(txt: String) {
+    private fun show(t: String, info: String, data: String) {
         if (kind.isBlank()) return
-        panel.text = txt; Fx.show(panel)
-        if (!Bus.active) Fx.hide(progBox)
+        pArt.spinning = false
+        if (kind == "picture") pArt.caption = "ready?"
+        pTitle.text = t; pInfo.text = info; pData.text = data
         btnLower.visibility = if (kind == "video") View.VISIBLE else View.GONE
-        btnGo.text = if (kind == "video") "GET ≤${h}p" else "DOWNLOAD"
-        say("")
+        btnGo.text = if (kind == "video") "Get ≤${h}p" else "Download"
         val before = Tik.already(this, kind, key)
-        if (before != null && !recheck) {
-            AlertDialog.Builder(this, R.style.Theme_OwoTik_Dialog)
-                .setTitle("⚠ Already downloaded")
-                .setMessage("You got this $kind on $before\n\nDownload it again anyway?")
-                .setPositiveButton("AGAIN") { _, _ -> Fx.show(actions) }
-                .setNegativeButton("SKIP") { _, _ -> cancelChoice("Skipped - no data used.") }
-                .setOnCancelListener { cancelChoice("Skipped - no data used.") }.let { Hud.show(it) }
-        } else Fx.show(actions)
+        if (before != null && !recheck)
+            ask("Already on your shelf", "You got this $kind on $before\n\nDownload it again anyway?", "Download again", "Skip",
+                onNo = { cancelChoice("Skipped. No data used.") }) { btnGo.visibility = View.VISIBLE }
+        else btnGo.visibility = View.VISIBLE
     }
 
     private fun lower() {
@@ -302,41 +360,92 @@ class MainActivity : Activity() {
 
     private fun go() {
         if (kind.isBlank()) return
+        tap(btnGo)
+        Bus.kind = kind; Bus.thumb = if (kind == "picture") null else previewThumb
         DownloadService.start(this, kind, h, url, title.ifBlank { url }, key)
         val k = kind
-        cancelChoice("⬇ started - you can leave the app; it finishes in the notification\n› saving to ${Tik.folderFor(k)}")
+        cancelChoice("Started. You can leave the app; it finishes in the notification. Saving to ${Tik.folderFor(k)}.")
         link.setText("")
     }
 
     private fun queueIt() {
         val u = currentLink() ?: return
-        val names = arrayOf("[1] Video", "[2] Audio", "[3] Picture", "[a] Whichever works")
-        val kinds = arrayOf("video", "audio", "picture", "auto")
-        AlertDialog.Builder(this, R.style.Theme_OwoTik_Dialog).setTitle("Queue for unmetered Wi-Fi as…")
-            .setItems(names) { _, w ->
-                Tik.enqueue(this, kinds[w], u); QueueJob.schedule(this)
+        val (dlg, box) = openSheet()
+        box.addView(label("Queue for free Wi-Fi", 24f, Pal.ink, Fonts.bold))
+        box.addView(label("It downloads by itself next time you're on unmetered Wi-Fi. No data used now.", 14.5f, Pal.muted).apply {
+            gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = dpi(6); bottomMargin = dpi(10) })
+        for ((k, name) in listOf("video" to "Video", "audio" to "Audio", "picture" to "Picture", "auto" to "Whichever works")) {
+            box.addView(btn(name, if (k == "auto") Btn.OUTLINE else Btn.BLACK) {
+                dlg.dismiss()
+                Tik.enqueue(this, k, u); QueueJob.schedule(this)
                 link.setText("")
-                cancelChoice("🕓 queued (${Tik.queue(this).size} waiting) - downloads by itself on unmetered Wi-Fi, no data used now")
-            }.let { Hud.show(it) }
+                cancelChoice("Queued (${Tik.queue(this).size} waiting). It downloads by itself on unmetered Wi-Fi.")
+                refreshShelf()
+            }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        }
+        dlg.show()
     }
 
-    private fun showHistory() {
-        val rows = Tik.history(this).takeLast(20).reversed()
-        val q = Tik.queue(this)
-        val msg = buildString {
-            if (q.isNotEmpty()) { append("🕓 QUEUED (${q.size})\n"); q.forEach { append("  ${it.first}  ${it.second.take(50)}\n") }; append("\n") }
-            if (rows.isEmpty()) append("No downloads recorded yet.")
-            rows.forEach { append("${it[0]}  ${it[1].padEnd(7)} ${it[3].take(60)}\n") }
+    // ---------------------------------------------------------------- shelf
+    private fun refreshShelf() {
+        shelf.removeAllViews()
+        val q = Tik.queue(this).map { listOf("", it.first, "", it.second, "", "queued") }
+        val rows = q + Tik.history(this).takeLast(12).reversed()
+        if (rows.isEmpty()) {
+            shelf.addView(hand("Empty for now. Your first download lands here.", 21f, Pal.muted)); return
         }
-        AlertDialog.Builder(this, R.style.Theme_OwoTik_Dialog).setTitle("LAST 20 DOWNLOADS")
-            .setMessage(msg).setPositiveButton("OK", null).let { Hud.show(it) }
+        for (chunk in rows.chunked(3)) {
+            val r = LinearLayout(this)
+            chunk.forEachIndexed { i, row -> r.addView(shelfItem(row), lin(0, WRAP, 1f).apply {
+                if (i > 0) leftMargin = dpi(6); if (i < 2) rightMargin = dpi(6) }) }
+            repeat(3 - chunk.size) { r.addView(View(this), lin(0, 1, 1f)) }
+            shelf.addView(r, lin(MATCH, WRAP).apply { bottomMargin = dpi(16) })
+        }
     }
+
+    private fun shelfItem(row: List<String>): View {
+        val type = row[1].let { if (it == "auto") "video" else it }
+        val queued = row.getOrNull(5) == "queued"
+        val uri = row.getOrNull(4)?.takeIf { it.isNotBlank() }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        val art = MediaArt(this, type).apply {
+            this.queued = queued
+            if (type == "picture") { caption = if (queued) "waiting…" else shortDate(row[0]); rotation = listOf(-3f, 2f, -1.5f, 3f)[row[3].length % 4] }
+        }
+        box.addView(art, lin(MATCH, dpi(92)))
+        if (type != "picture" || queued) box.addView(label(if (queued) "Waiting for Wi-Fi" else row[3], 12f,
+            if (queued) Pal.muted else Pal.ink, Fonts.medium).apply { gravity = Gravity.CENTER; maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END }, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
+        if (uri != null) {
+            thumbs.get(uri)?.let { art.bmp = it } ?: loader.execute {
+                val bm = try { contentResolver.loadThumbnail(Uri.parse(uri), Size(320, 320), null) } catch (e: Exception) { null }
+                if (bm != null) { thumbs.put(uri, bm); runOnUiThread { art.bmp = bm } }
+            }
+            box.setOnClickListener {
+                val mime = when (type) { "video" -> "video/*"; "audio" -> "audio/*"; else -> "image/*" }
+                try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                catch (e: Exception) { say("Couldn't open it. Maybe it was deleted.") }
+            }
+        } else if (!queued) box.setOnClickListener { say("Saved before the shelf existed: find it in ${Tik.folderFor(type)}.") }
+        return box
+    }
+
+    private fun shortDate(s: String) = try {
+        java.time.LocalDateTime.parse(s.replace(' ', 'T')).format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))
+    } catch (e: Exception) { "" }
 
     private fun updateYtdlp() {
-        say(if (Tik.isMetered(this)) "🔄 updating yt-dlp (≈ 3 MB on metered data)…" else "🔄 updating yt-dlp…")
+        say(if (Tik.isMetered(this)) "Updating yt-dlp (about 3 MB on mobile data)…" else "Updating yt-dlp…")
         thread {
             val r = try { Tik.update(this) } catch (e: Exception) { "FAILED: ${e.message}" }
-            runOnUiThread { say("🔄 yt-dlp update: $r"); ver.text = "yt-dlp ${Tik.version(this)}" }
+            runOnUiThread { say("yt-dlp update: $r"); ver.text = "yt-dlp ${Tik.version(this)}" }
         }
     }
+
+    private fun about() = aboutSheet("OWO TIK", "grab it, keep it.",
+        "Saves videos, songs (MP3 with cover) and pictures from TikTok, YouTube and more. Shows how much data it will use first, " +
+            "and can wait for free Wi-Fi.",
+        listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)", "YOUR DATA" to "No account, no tracking. Files go to your gallery and music"),
+        "StarScientist7/owo-tik")
 }

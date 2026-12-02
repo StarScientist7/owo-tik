@@ -61,7 +61,7 @@ object Tik {
         return u.trimEnd('/')
     }
 
-    private fun histFile(c: Context) = File(c.filesDir, "tik-history.tsv")   // date \t type \t key \t title
+    private fun histFile(c: Context) = File(c.filesDir, "tik-history.tsv")   // date \t type \t key \t title [\t saved uri]
     private val lock = Any()
 
     fun history(c: Context): List<List<String>> = synchronized(lock) {
@@ -73,14 +73,22 @@ object Tik {
     fun already(c: Context, type: String, key: String): String? =
         history(c).lastOrNull { it[1] == type && it[2] == key }?.let { "${it[0]}${if (it[3].isNotBlank()) ": " + it[3] else ""}" }
 
-    fun addHistory(c: Context, type: String, key: String, title: String) = synchronized(lock) {
+    fun addHistory(c: Context, type: String, key: String, title: String, uri: android.net.Uri? = null) = synchronized(lock) {
         if (key.isBlank()) return
         val d = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        histFile(c).appendText("$d\t$type\t$key\t${title.replace('\t', ' ').replace('\n', ' ')}\n")
+        histFile(c).appendText("$d\t$type\t$key\t${title.replace('\t', ' ').replace('\n', ' ')}\t${uri ?: ""}\n")
     }
 
     // ---------- DATA PREVIEW: ask yt-dlp what it WOULD download (nothing is downloaded) ----------
-    data class Probe(val bytes: Long?, val dur: Int, val height: Int?, val key: String, val title: String)
+    data class Probe(val bytes: Long?, val dur: Int, val height: Int?, val key: String, val title: String, val thumb: String = "")
+
+    /** small preview picture (cover / video thumbnail), a few dozen KB */
+    fun fetchBitmap(url: String): android.graphics.Bitmap? = try {
+        val con = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        con.connectTimeout = 8000; con.readTimeout = 8000
+        con.setRequestProperty("User-Agent", "Mozilla/5.0")
+        con.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+    } catch (e: Exception) { null }
 
     private fun num(o: JSONObject, k: String): Double? = (o.opt(k) as? Number)?.toDouble()?.takeIf { it > 0 }
 
@@ -110,7 +118,7 @@ object Tik {
         val id = d.optString("id")
         val ex = (d.optString("extractor_key").ifBlank { d.optString("extractor") }).lowercase()
         return Probe(if (ok && tot > 0) tot.toLong() else null, dur.toInt(), num(d, "height")?.toInt(),
-            if (id.isNotBlank()) "$ex:$id" else "", d.optString("title", "?").replace('\n', ' '))
+            if (id.isNotBlank()) "$ex:$id" else "", d.optString("title", "?").replace('\n', ' '), d.optString("thumbnail"))
     }
 
     // ---------- PICTURES (highest quality) ----------
