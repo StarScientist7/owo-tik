@@ -34,6 +34,7 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 - **A media lab look:** video is a **film strip** that rolls while it downloads, audio is a **vinyl record** that spins with its cover art while the tonearm glides inward, and a picture is a **Polaroid** that develops from grey to colour
 - **Your shelf:** recent downloads as reels, records and Polaroids with real thumbnails; tap one to open it
 - Follows the phone's light / dark mode
+- **Updates itself:** when a new version is out, it offers it in the app (no GitHub hunting)
 - **Update yt-dlp** button: when a site changes and downloads break, one tap fixes it
 - Works with [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
 

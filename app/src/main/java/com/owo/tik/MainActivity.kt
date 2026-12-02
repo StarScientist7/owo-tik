@@ -218,6 +218,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Updater.resume(this)
+        Updater.check(this, "owo-tik", false) { it?.let { r -> offerUpdate(r) } }
         refreshNet(); refreshShelf()
         Bus.listener = { s -> say(s); endProgress(s); refreshShelf() }
         Bus.onProgress = { p, info, t -> progress(p, info, t) }
@@ -447,5 +449,27 @@ class MainActivity : Activity() {
         "Saves videos, songs (MP3 with cover) and pictures from TikTok, YouTube and more. Shows how much data it will use first, " +
             "and can wait for free Wi-Fi.",
         listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)", "YOUR DATA" to "No account, no tracking. Files go to your gallery and music"),
-        "StarScientist7/owo-tik")
+        "StarScientist7/owo-tik", onUpdate = { checkUpdates() })
+
+    private fun offerUpdate(r: Updater.Release) {
+        val (dlg, box) = openSheet()
+        box.addView(hand("fresh out the lab!", 24f, Pal.red))
+        box.addView(label("OWO TIK ${r.version}", 28f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(2) })
+        box.addView(label("You have ${Updater.current(this)}", 14f, Pal.muted))
+        if (r.notes.isNotBlank()) box.addView(label(r.notes.replace("**", "").take(600), 14f, alpha(Pal.ink, 0.8f)).apply {
+            setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        val info = label("%.1f MB".format(r.size / 1048576.0) + if (Updater.metered(this)) " · on mobile data" else " · on Wi-Fi", 13.5f, Pal.muted, Fonts.medium).apply { gravity = Gravity.CENTER }
+        box.addView(info, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        box.addView(btn("Update now", Btn.RED) { Updater.start(this, r) { info.text = it } }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(btn("Later", Btn.OUTLINE) { Updater.later(this, r); dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        dlg.show()
+    }
+
+    private fun checkUpdates() {
+        if (!Updater.online(this)) { android.widget.Toast.makeText(this, "No internet right now", android.widget.Toast.LENGTH_SHORT).show(); return }
+        Updater.check(this, "owo-tik", true) { r ->
+            if (r != null) offerUpdate(r)
+            else android.widget.Toast.makeText(this, "You're up to date (v${Updater.current(this)})", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 }
