@@ -218,7 +218,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        Updater.resume(this)
+        Updater.resume(this); Love.resume(this)
         Updater.check(this, "owo-tik", false) { it?.let { r -> offerUpdate(r) } }
         refreshNet(); refreshShelf()
         Bus.listener = { s -> say(s); endProgress(s); refreshShelf() }
@@ -227,7 +227,7 @@ class MainActivity : Activity() {
         else if (Bus.last.isNotBlank()) { say(Bus.last); prog.visibility = View.GONE }
     }
 
-    override fun onPause() { Bus.listener = null; Bus.onProgress = null; super.onPause() }
+    override fun onPause() { Love.pause(this); Bus.listener = null; Bus.onProgress = null; super.onPause() }
 
     /** Android only lets apps read the clipboard while focused */
     override fun onWindowFocusChanged(f: Boolean) {
@@ -448,8 +448,8 @@ class MainActivity : Activity() {
     private fun about() = aboutSheet("OWO TIK", "grab it, keep it.",
         "Saves videos, songs (MP3 with cover) and pictures from TikTok, YouTube and more. Shows how much data it will use first, " +
             "and can wait for free Wi-Fi.",
-        listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)", "YOUR DATA" to "No account, no tracking. Files go to your gallery and music"),
-        "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() })
+        listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)", "YOUR DATA" to "No account, no ads. Only an anonymous ♥ count of phones using OWO TIK. Files go to your gallery and music"),
+        "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true)
 
     private fun supportSheet() {
         val (dlg, box) = openSheet()

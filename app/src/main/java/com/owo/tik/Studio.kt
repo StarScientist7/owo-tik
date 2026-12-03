@@ -135,7 +135,7 @@ fun Activity.ask(title: String, msg: String, yes: String, no: String?, onNo: () 
 }
 
 fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List<Pair<String, String>>, repo: String,
-                        onUpdate: (() -> Unit)? = null, onSupport: (() -> Unit)? = null) {
+                        onUpdate: (() -> Unit)? = null, onSupport: (() -> Unit)? = null, love: Boolean = false) {
     val (dlg, box) = openSheet()
     box.addView(ImageView(this).apply { setImageResource(applicationInfo.icon) }, lin(dpi(68), dpi(68)))
     box.addView(label(name, 28f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(8) })
@@ -144,6 +144,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     box.addView(hand(tagline, 22f), lin(WRAP, WRAP).apply { topMargin = dpi(6) })
     box.addView(label(blurb, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
         lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+    if (love) box.addView(loveCard(dlg), lin(MATCH, WRAP).apply { topMargin = dpi(16) })
     box.addView(View(this), lin(1, dpi(14)))
     val all = listOf("MADE BY" to "STAR (Primeline) · Uganda 🇺🇬", "PART OF" to "The OWO apps") + rows +
         listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)", "SOURCE" to "github.com/$repo")
@@ -159,4 +160,52 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     onUpdate?.let { f -> box.addView(btn("Check for updates", Btn.OUTLINE) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) }) }
     box.addView(btn("Close") { dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
     dlg.show()
+}
+
+/** ♥ love tracker: phones using the app right now + every phone that ever opened it (see Love.kt) */
+private fun Activity.loveCard(dlg: Dialog): View {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dpi(16), dpi(12), dpi(16), dpi(14)); background = shape(alpha(Pal.red, 0.08f), dp(18f), dpi(1), alpha(Pal.red, 0.35f))
+    }
+    card.addView(hand("the love tracker ♥", 21f, Pal.red))
+    val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+    fun col(title: String, dot: Boolean): TextView {
+        val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        val n = label("—", 34f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER }
+        c.addView(n, lin(MATCH, WRAP))
+        val t = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        if (dot) t.addView(View(this).apply {
+            background = shape(Pal.red, dp(4f))
+            animate().alpha(0.25f).setDuration(900).withEndAction(object : Runnable {
+                override fun run() { if (isAttachedToWindow) animate().alpha(if (alpha < 0.5f) 1f else 0.25f).setDuration(900).withEndAction(this) }
+            })
+        }, lin(dpi(8), dpi(8)).apply { rightMargin = dpi(6) })
+        t.addView(caps(title))
+        c.addView(t)
+        row.addView(c, lin(0, WRAP, 1f))
+        return n
+    }
+    val liveN = col("Using now", true)
+    row.addView(View(this).apply { setBackgroundColor(alpha(Pal.red, 0.3f)) }, lin(dpi(1), dpi(44)))
+    val allN = col("All-time", false)
+    card.addView(row, lin(MATCH, WRAP).apply { topMargin = dpi(4) })
+    val note = label("", 12.5f, Pal.muted).apply { gravity = Gravity.CENTER }
+    card.addView(note, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
+    fun show(v: Int) = if (v < 0) "—" else "%,d".format(v)
+    val tick = object : Runnable {
+        override fun run() {
+            if (card.tag == "done") return
+            if (Love.DB.isBlank()) { note.text = "coming soon"; return }
+            if (!Updater.online(this@loveCard)) { note.text = "offline: numbers show when you're connected" }
+            Love.count(this@loveCard) {
+                liveN.text = show(Love.live); allN.text = show(Love.allTime)
+                if (Love.live >= 0) note.text = "phones counted anonymously · live = last 2 min"
+            }
+            card.postDelayed(this, 15_000)
+        }
+    }
+    dlg.setOnDismissListener { card.tag = "done"; card.removeCallbacks(tick) }
+    card.post(tick)
+    return card
 }
