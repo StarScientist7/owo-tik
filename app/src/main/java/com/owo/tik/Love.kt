@@ -4,15 +4,22 @@ package com.owo.tik
 // Counts phones, not people: an anonymous Firebase sign-in gives each install a random uid.
 //   apps/<app>/users/<uid> = first-seen time  -> ALL-TIME
 //   apps/<app>/live/<uid>  = last heartbeat   -> LIVE (seen in the last 2 min)
+//   apps/<app>/days/<day>/<uid> = {v version, c country, m model, a android sdk, o opens, s saves, t time}
+//     one row per phone per day (Uganda time); only the owner's laptop dashboard can read these.
 // Heartbeat once a minute only while the app is on screen; removed on pause. Plain REST, no SDK.
 
 import android.content.Context
+import android.os.Build
+import android.telephony.TelephonyManager
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.concurrent.thread
 
 object Love {
@@ -68,6 +75,33 @@ object Love {
     private fun node(path: String, q: String = "") = "$DB/apps/$APP/$path.json?auth=$token$q"
     private const val NOW = "{\".sv\":\"timestamp\"}"
 
+    // ---- daily record ----
+    private fun day(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("Africa/Kampala") }
+        .format(System.currentTimeMillis() + skew)
+    private fun bump(c: Context, what: String) = synchronized(this) {
+        val p = prefs(c); val d = day()
+        if (p.getString("day", "") != d) p.edit().putString("day", d).putInt("o", 0).putInt("s", 0).apply()
+        p.edit().putInt(what, p.getInt(what, 0) + 1).putBoolean("dirty", true).apply()
+    }
+    /** a file was saved (call from anywhere, even with the app closed); sent with the next heartbeat */
+    fun saved(c: Context) = bump(c, "s")
+    private fun country(c: Context): String = try {
+        val t = c.getSystemService(TelephonyManager::class.java)
+        listOf(t?.networkCountryIso, t?.simCountryIso, Locale.getDefault().country).firstOrNull { !it.isNullOrBlank() }
+    } catch (e: Exception) { null }?.uppercase()?.take(3) ?: "?"
+    private fun model() = (if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
+        else "${Build.MANUFACTURER} ${Build.MODEL}").trim().take(60)
+    private fun sendDay(c: Context) {
+        val p = prefs(c); val d = day()
+        if (p.getString("day", "") != d) p.edit().putString("day", d).putInt("o", 0).putInt("s", 0).putBoolean("dirty", true).apply()
+        if (!p.getBoolean("dirty", false) && p.getString("sent", "") == d) return
+        val j = JSONObject().put("v", Updater.current(c).take(20)).put("c", country(c)).put("m", model())
+            .put("a", Build.VERSION.SDK_INT).put("o", p.getInt("o", 0).coerceIn(0, 1000)).put("s", p.getInt("s", 0).coerceIn(0, 10000))
+            .put("t", JSONObject().put(".sv", "timestamp"))
+        val (code, _) = http("PUT", node("days/$d/$uid"), j.toString())
+        if (code == 200) p.edit().putBoolean("dirty", false).putString("sent", d).apply()
+    }
+
     private fun beat(c: Context) {
         if (!ready(c) || !auth(c)) return
         val p = prefs(c)
@@ -77,6 +111,7 @@ object Love {
         }
         val (code, text) = http("PUT", node("live/$uid"), NOW)
         if (code == 200) text.trim().toLongOrNull()?.let { skew = it - System.currentTimeMillis() }
+        sendDay(c)
     }
 
     /** fetch both numbers (background); done() on the main thread */
@@ -108,6 +143,7 @@ object Love {
 
     fun resume(c: Context) {
         if (DB.isBlank() || beating) return
+        bump(c.applicationContext, "o")      // one app open
         beating = true; loop.ctx = c.applicationContext; main.post(loop)
     }
 

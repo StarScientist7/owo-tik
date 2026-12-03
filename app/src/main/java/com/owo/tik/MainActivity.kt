@@ -448,7 +448,7 @@ class MainActivity : Activity() {
     private fun about() = aboutSheet("OWO TIK", "grab it, keep it.",
         "Saves videos, songs (MP3 with cover) and pictures from TikTok, YouTube and more. Shows how much data it will use first, " +
             "and can wait for free Wi-Fi.",
-        listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)", "YOUR DATA" to "No account, no ads. Only an anonymous ♥ count of phones using OWO TIK. Files go to your gallery and music"),
+        listOf("ENGINE" to "yt-dlp + ffmpeg via youtubedl-android (GPL)"),
         "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true)
 
     private fun supportSheet() {

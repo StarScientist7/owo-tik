@@ -64,6 +64,18 @@ The UI is plain Android views and Kotlin, with no XML layouts and no Compose. Th
 
 OWO TIK is for content you have the right to download: your own uploads, Creative Commons, public domain, or where the platform and creator allow it. Respect copyright and each site's terms of service.
 
+## Privacy
+
+Your downloads, history and settings stay on your phone. No account, no ads, no location tracking.
+
+To power the **♥ love tracker** in About (how many phones use OWO TIK right now, and ever), the app sends a few **anonymous** numbers to the OWO stats server (Google Firebase):
+
+- a random ID made on first launch (not linked to your name, number, Google account or phone serial)
+- once a day: the app version, your country (from the mobile network or SIM, not GPS), phone model, Android version, how many times you opened the app, and how many files you saved that day
+- while the app is on screen: a tiny "I'm here" ping every minute (a few KB per hour)
+
+Only the developer can read the daily numbers; other phones only see the two totals in the love tracker.
+
 ## Support OWO ♥
 
 OWO apps are free, with no ads, made by one person in Uganda. If one of them made your day easier, a small tip helps keep them coming:

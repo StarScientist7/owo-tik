@@ -74,6 +74,7 @@ object Tik {
         history(c).lastOrNull { it[1] == type && it[2] == key }?.let { "${it[0]}${if (it[3].isNotBlank()) ": " + it[3] else ""}" }
 
     fun addHistory(c: Context, type: String, key: String, title: String, uri: android.net.Uri? = null) = synchronized(lock) {
+        Love.saved(c)
         if (key.isBlank()) return
         val d = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         histFile(c).appendText("$d\t$type\t$key\t${title.replace('\t', ' ').replace('\n', ' ')}\t${uri ?: ""}\n")
