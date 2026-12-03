@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 object Pal {
     var dark = false
     var bg = 0; var card = 0; var ink = 0; var onInk = 0; var muted = 0; var line = 0
-    var red = 0; var green = 0; var vinyl = 0; var holes = 0
+    var red = 0; var green = 0; var vinyl = 0; var holes = 0; var gold = 0; var blue = 0; var disc = 0
     private fun c(v: Long) = v.toInt()
     fun load(ctx: Context) {
         dark = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -35,9 +35,11 @@ object Pal {
         if (dark) {
             bg = c(0xFF131313); card = c(0xFF1F1F1F); ink = c(0xFFF2F0EB); onInk = c(0xFF131313); muted = c(0xFF9A958D)
             line = c(0xFF2E2E2E); red = c(0xFFFF5A3C); green = c(0xFF4CC27A); vinyl = c(0xFF0B0B0B); holes = c(0xFF4A4A4A)
+            gold = c(0xFFF2B33D); blue = c(0xFF5AB8E8); disc = c(0xFFEDEAE4)   // white record on the dark desk
         } else {
             bg = c(0xFFF3F1EC); card = c(0xFFFFFFFF); ink = c(0xFF121212); onInk = c(0xFFFFFFFF); muted = c(0xFF8A867F)
             line = c(0xFFE3DFD7); red = c(0xFFFF4A2B); green = c(0xFF2E9E5B); vinyl = c(0xFF161616); holes = c(0xFFE9E6DF)
+            gold = c(0xFFC98A0E); blue = c(0xFF1C8AC4); disc = c(0xFF0B0B0B)
         }
     }
 }
@@ -135,18 +137,20 @@ fun Activity.ask(title: String, msg: String, yes: String, no: String?, onNo: () 
 }
 
 fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List<Pair<String, String>>, repo: String,
-                        onUpdate: (() -> Unit)? = null, onSupport: (() -> Unit)? = null, love: Boolean = false) {
+                        onUpdate: (() -> Unit)? = null, onSupport: (() -> Unit)? = null, love: Boolean = false,
+                        extra: (() -> View)? = null, onTour: (() -> Unit)? = null, sound: Boolean = false) {
     val (dlg, box) = openSheet()
     box.addView(ImageView(this).apply { setImageResource(applicationInfo.icon) }, lin(dpi(68), dpi(68)))
     box.addView(label(name, 28f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(8) })
     val ver = packageManager.getPackageInfo(packageName, 0).versionName
-    box.addView(caps("Version $ver", Pal.red))
+    box.addView(caps("Version $ver", Pal.red).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
     box.addView(hand(tagline, 22f), lin(WRAP, WRAP).apply { topMargin = dpi(6) })
     box.addView(label(blurb, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
         lin(MATCH, WRAP).apply { topMargin = dpi(12) })
     if (love) box.addView(loveCard(dlg), lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+    extra?.let { box.addView(it(), lin(MATCH, WRAP).apply { topMargin = dpi(12) }) }
     box.addView(View(this), lin(1, dpi(14)))
-    val all = listOf("MADE BY" to "STAR (Primeline) · Uganda 🇺🇬", "PART OF" to "The OWO apps") + rows +
+    val all = listOf("PART OF" to "The OWO apps") + rows +
         listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)", "SOURCE" to "github.com/$repo")
     for ((k, v) in all) {
         box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
@@ -156,8 +160,18 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
         if (k == "SOURCE") r.setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo"))) }
         box.addView(r, lin(MATCH, WRAP))
     }
+    if (sound) {   // SOUNDS on/off row
+        box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
+        val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11)) }
+        r.addView(caps("SOUNDS"), lin(dpi(92), WRAP))
+        val v = label("", 14f, Pal.ink); r.addView(v, lin(0, WRAP, 1f))
+        fun bind() { v.text = if (Sound.on) "On  ·  quiet when the phone is on silent" else "Off"; v.setTextColor(if (Sound.on) Pal.green else Pal.muted) }
+        bind(); r.setOnClickListener { Sound.on = !Sound.on; bind(); Sound.play("paste") }
+        box.addView(r, lin(MATCH, WRAP))
+    }
     onSupport?.let { f -> box.addView(btn("Support OWO ♥", Btn.RED) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) }) }
     onUpdate?.let { f -> box.addView(btn("Check for updates", Btn.OUTLINE) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) }) }
+    onTour?.let { f -> box.addView(btn("Show me around again", Btn.OUTLINE) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) }) }
     box.addView(btn("Close") { dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
     dlg.show()
 }
@@ -170,6 +184,7 @@ private fun Activity.loveCard(dlg: Dialog): View {
     }
     card.addView(hand("the love tracker ♥", 21f, Pal.red))
     val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+    var liveCap: TextView? = null
     fun col(title: String, dot: Boolean): TextView {
         val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val n = label("—", 34f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER }
@@ -181,7 +196,7 @@ private fun Activity.loveCard(dlg: Dialog): View {
                 override fun run() { if (isAttachedToWindow) animate().alpha(if (alpha < 0.5f) 1f else 0.25f).setDuration(900).withEndAction(this) }
             })
         }, lin(dpi(8), dpi(8)).apply { rightMargin = dpi(6) })
-        t.addView(caps(title))
+        t.addView(caps(title).also { if (dot) liveCap = it })
         c.addView(t)
         row.addView(c, lin(0, WRAP, 1f))
         return n
@@ -190,19 +205,16 @@ private fun Activity.loveCard(dlg: Dialog): View {
     row.addView(View(this).apply { setBackgroundColor(alpha(Pal.red, 0.3f)) }, lin(dpi(1), dpi(44)))
     val allN = col("All-time", false)
     card.addView(row, lin(MATCH, WRAP).apply { topMargin = dpi(4) })
-    val note = label("", 12.5f, Pal.muted).apply { gravity = Gravity.CENTER }
-    card.addView(note, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
     fun show(v: Int) = if (v < 0) "—" else "%,d".format(v)
     val tick = object : Runnable {
         override fun run() {
             if (card.tag == "done") return
-            if (Love.DB.isBlank()) { note.text = "coming soon"; return }
-            if (!Updater.online(this@loveCard)) { note.text = "offline: numbers show when you're connected" }
+            if (Love.DB.isBlank()) return
             Love.count(this@loveCard) {
                 liveN.text = show(Love.live); allN.text = show(Love.allTime)
-                if (Love.live >= 0) note.text = "phones counted anonymously · live = last 2 min"
+                liveCap?.text = if (Love.live == 1) "JUST YOU ♥" else "USING NOW"   // the 1 is this phone
             }
-            card.postDelayed(this, 15_000)
+            card.postDelayed(this, 5_000)
         }
     }
     dlg.setOnDismissListener { card.tag = "done"; card.removeCallbacks(tick) }

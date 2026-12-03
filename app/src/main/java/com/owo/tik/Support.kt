@@ -13,7 +13,7 @@ object Support {
     const val NUMBER = "0780 449828"
     const val NETWORK = "MTN Mobile Money"
     private const val USSD = "*165#"          // MTN MoMo menu
-    const val NOTE = "OWO apps are free, with no ads, made by one person in Uganda. " +
+    const val NOTE = "OWO apps are free, with no ads, made by one person. " +
         "If one of them made your day easier, a small tip helps keep them coming."
 
     fun copy(c: Context) {

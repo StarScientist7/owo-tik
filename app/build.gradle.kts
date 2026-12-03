@@ -18,8 +18,8 @@ android {
         applicationId = "com.owo.tik"
         minSdk = 29
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 11
+        versionName = "2.0"
     }
     // one small APK per phone type; install the one matching `adb shell getprop ro.product.cpu.abi`
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a"); isUniversalApk = false } }
@@ -33,10 +33,15 @@ android {
             keyPassword = keyProps.getProperty("keyPassword")
         }
     }
-    buildTypes { release {
-        isMinifyEnabled = false
-        signingConfigs.findByName("release")?.let { signingConfig = it }
-    } }
+    buildFeatures { buildConfig = true }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
+        // test copy installs next to the real app (fresh data, built-in yt-dlp)
+        debug { applicationIdSuffix = ".test"; versionNameSuffix = "-test" }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

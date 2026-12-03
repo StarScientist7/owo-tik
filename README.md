@@ -32,10 +32,14 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 - Live progress with speed and ETA, runs in the background, with **Open** when done
 - Saves to `Movies/`, `Music/`, `Pictures/` → `OWO TIK`, so your gallery and music player see the files
 - **A media lab look:** video is a **film strip** that rolls while it downloads, audio is a **vinyl record** that spins with its cover art while the tonearm glides inward, and a picture is a **Polaroid** that develops from grey to colour
-- **Your shelf:** recent downloads as reels, records and Polaroids with real thumbnails; tap one to open it
+- **Your shelf:** recent downloads as reels, records and Polaroids with real thumbnails (songs show their cover art); tap one to open it
+- **Meet OWO:** a little character who lives in the header. He hums, naps at night, DJs, takes photos and looks at your favourite downloads on a hologram. He comments on what you do ("enjoy your song 🎧"), celebrates every 5th download, and shares a fun fact if you're idle. Tap him to say hi, or pick him up and drop him
+- **A short tour** on first launch, and occasional "did you know?" tips
+- **Sounds** for paste, saved and failed (quiet when your phone is on silent; switch them off in About)
+- Files you deleted in the gallery disappear from the shelf too
 - Follows the phone's light / dark mode
-- **Updates itself:** when a new version is out, it offers it in the app (no GitHub hunting)
-- **Update yt-dlp** button: when a site changes and downloads break, one tap fixes it
+- **Updates itself:** when a new version is out, it offers it in the app (no GitHub hunting). On free Wi-Fi it downloads the update in the background, so installing is one tap
+- **yt-dlp stays fresh by itself**, and the **Update yt-dlp** button is there if a site changes and downloads break
 - Works with [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
 
 ## Install
@@ -72,13 +76,13 @@ To power the **♥ love tracker** in About (how many phones use OWO TIK right no
 
 - a random ID made on first launch (not linked to your name, number, Google account or phone serial)
 - once a day: the app version, your country (from the mobile network or SIM, not GPS), phone model, Android version, how many times you opened the app, and how many files you saved that day
-- while the app is on screen: a tiny "I'm here" ping every minute (a few KB per hour)
+- while the app is on screen: a tiny "I'm here" ping every 3 seconds, so the live count stays accurate (about 2 MB per hour of screen time; nothing when the app is closed)
 
 Only the developer can read the daily numbers; other phones only see the two totals in the love tracker.
 
 ## Support OWO ♥
 
-OWO apps are free, with no ads, made by one person in Uganda. If one of them made your day easier, a small tip helps keep them coming:
+OWO apps are free, with no ads, made by one person. If one of them made your day easier, a small tip helps keep them coming:
 
 **MTN Mobile Money: 0780 449828**
 

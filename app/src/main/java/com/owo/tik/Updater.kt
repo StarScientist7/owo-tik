@@ -1,8 +1,9 @@
 package com.owo.tik
 
 // OWO in-app updater (shared by every OWO app; template: ~/Projects/owo-kit/Updater.kt.template).
-// Checks GitHub Releases (≈5 KB, at most every 12 h), downloads the APK and installs it through
-// Android's PackageInstaller (no FileProvider needed). Updates must be signed with the same key.
+// Checks GitHub Releases on every open (at most every 6 h; a tiny redirect, not the rate-limited API),
+// pre-downloads the APK on free Wi-Fi so installing takes seconds, and keeps a small "update ready"
+// strip on screen after "Later". Installs through PackageInstaller. Same signing key required.
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -26,7 +27,8 @@ import kotlin.concurrent.thread
 
 object Updater {
     private const val OWNER = "StarScientist7"
-    private const val EVERY_MS = 12 * 3600_000L
+    private const val EVERY_MS = 6 * 3600_000L
+    private const val SNOOZE_MS = 24 * 3600_000L      // "Later" hides the big sheet this long (the strip stays)
     private val main = Handler(Looper.getMainLooper())
     private var pending: Pair<Release, (String) -> Unit>? = null
 
@@ -50,31 +52,104 @@ object Updater {
         return false
     }
 
-    /** done(release) on the main thread when a newer version exists, else done(null).
-     *  force = from "Check for updates" (ignores the 12 h limit and "Later"). */
+    /** done(release) on the main thread when the big sheet should show, else done(null).
+     *  force = from "Check for updates" (ignores the 6 h limit and "Later"). The strip uses [available]. */
     fun check(c: Context, repo: String, force: Boolean, done: (Release?) -> Unit) {
         val p = prefs(c); val now = System.currentTimeMillis()
-        if (!online(c) || (!force && now - p.getLong("last", 0) < EVERY_MS)) { done(null); return }
+        val app = c.applicationContext
+        if (!online(c) || (!force && now - p.getLong("last", 0) < EVERY_MS)) { done(sheetFor(app, force)); return }
         p.edit().putLong("last", now).apply()
         thread {
-            val r = try {
-                val con = URL("https://api.github.com/repos/$OWNER/$repo/releases/latest").openConnection() as HttpURLConnection
-                con.connectTimeout = 8000; con.readTimeout = 8000
-                con.setRequestProperty("Accept", "application/vnd.github+json"); con.setRequestProperty("User-Agent", "OWO-app")
-                val j = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
-                val tag = j.getString("tag_name")
-                val assets = j.getJSONArray("assets")
-                val apks = (0 until assets.length()).map { assets.getJSONObject(it) }.filter { it.getString("name").endsWith(".apk") }
-                val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
-                val pick = apks.firstOrNull { it.getString("name").contains(abi) } ?: apks.firstOrNull()
-                if (pick == null || !newer(tag, current(c))) null
-                else Release(tag.trimStart('v', 'V'), appNotes(j.optString("body")), pick.getString("browser_download_url"), pick.optLong("size"))
-            } catch (e: Exception) { android.util.Log.w("OwoUpdater", "check", e); null }
-            val later = p.getString("later", "") == r?.version && now - p.getLong("laterAt", 0) < 24 * 3600_000L
-            main.post { done(if (r != null && (force || !later)) r else null) }
+            val r = try { find(repo, current(app)) } catch (e: Exception) { android.util.Log.w("OwoUpdater", "check", e); null }
+            if (r != null) {
+                p.edit().putString("aVer", r.version).putString("aNotes", r.notes).putString("aUrl", r.url).putLong("aSize", r.size).apply()
+                if (!metered(app)) prefetch(app, r)
+            }
+            main.post { done(sheetFor(app, force)) }
         }
     }
 
+    /** the newer release we know about (kept between opens, even offline), or null */
+    fun available(c: Context): Release? {
+        val p = prefs(c); val v = p.getString("aVer", "") ?: ""
+        if (v.isEmpty() || !newer(v, current(c))) { tidy(c); return null }
+        return Release(v, p.getString("aNotes", "") ?: "", p.getString("aUrl", "") ?: "", p.getLong("aSize", 0))
+    }
+    private fun sheetFor(c: Context, force: Boolean): Release? {
+        val r = available(c) ?: return null
+        val p = prefs(c)
+        val snoozed = p.getString("later", "") == r.version && System.currentTimeMillis() - p.getLong("laterAt", 0) < SNOOZE_MS
+        return if (force || !snoozed) r else null
+    }
+
+    private fun head(url: String, follow: Boolean): HttpURLConnection {
+        val k = URL(url).openConnection() as HttpURLConnection
+        k.instanceFollowRedirects = follow; k.requestMethod = "HEAD"
+        k.connectTimeout = 8000; k.readTimeout = 8000; k.setRequestProperty("User-Agent", "OWO-app")
+        return k
+    }
+
+    /** newest release if it beats [have]: tag from github.com's /latest redirect, APK by its fixed name */
+    private fun find(repo: String, have: String): Release? {
+        val base = "https://github.com/$OWNER/$repo/releases"
+        val loc = head("$base/latest", false).let { k -> try { k.getHeaderField("Location") } finally { k.disconnect() } }
+            ?: throw java.io.IOException("no latest release")
+        val tag = loc.substringAfterLast("/tag/", "")
+        if (tag.isEmpty() || !newer(tag, have)) return null
+        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
+        for (name in listOf("$repo-$abi.apk", "$repo.apk")) {
+            val url = "$base/download/$tag/$name"
+            val k = head(url, true)
+            try { if (k.responseCode == 200) return Release(tag.trimStart('v', 'V'), notes(repo, tag), url, k.contentLengthLong.coerceAtLeast(0)) }
+            finally { k.disconnect() }
+        }
+        return null
+    }
+
+    /** release notes are a nice extra: the API may be rate-limited on shared Wi-Fi, so never depend on it */
+    private fun notes(repo: String, tag: String): String = try {
+        val con = URL("https://api.github.com/repos/$OWNER/$repo/releases/tags/$tag").openConnection() as HttpURLConnection
+        con.connectTimeout = 5000; con.readTimeout = 5000
+        con.setRequestProperty("Accept", "application/vnd.github+json"); con.setRequestProperty("User-Agent", "OWO-app")
+        appNotes(JSONObject(con.inputStream.bufferedReader().use { it.readText() }).optString("body"))
+    } catch (e: Exception) { "" }
+
+    // ---- quiet pre-download on free Wi-Fi ----
+    private fun dir(c: Context) = File(c.filesDir, "update").apply { mkdirs() }
+    private fun fileFor(c: Context, r: Release) = File(dir(c), "${r.version}.apk")
+    /** already downloaded and complete: installing is instant */
+    fun ready(c: Context, r: Release) = fileFor(c, r).let { it.exists() && (r.size <= 0 || it.length() == r.size) }
+    @Volatile private var fetching = false
+    private fun prefetch(c: Context, r: Release) {
+        if (fetching || ready(c, r)) return
+        fetching = true
+        try { fetch(r, fileFor(c, r), null) } catch (e: Exception) { android.util.Log.w("OwoUpdater", "prefetch", e) }
+        finally { fetching = false }
+    }
+    /** old downloads go once the update is installed */
+    private fun tidy(c: Context) { File(c.filesDir, "update").listFiles()?.forEach { it.delete() } }
+
+    private fun fetch(r: Release, f: File, status: ((String) -> Unit)?) {
+        val part = File(f.path + ".part")
+        val con = URL(r.url).openConnection() as HttpURLConnection
+        con.instanceFollowRedirects = true; con.setRequestProperty("User-Agent", "OWO-app")
+        con.connectTimeout = 15_000; con.readTimeout = 30_000
+        if (con.responseCode != 200) throw java.io.IOException("GitHub answered ${con.responseCode}")
+        val total = con.contentLengthLong.takeIf { it > 0 } ?: r.size
+        var got = 0L; var lastPct = -1
+        con.inputStream.use { inp -> part.outputStream().use { out ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = inp.read(buf); if (n < 0) break
+                out.write(buf, 0, n); got += n
+                val pct = if (total > 0) (got * 100 / total).toInt() else -1
+                if (status != null && pct != lastPct) { lastPct = pct; main.post { status(if (pct >= 0) "Downloading… $pct%" else "Downloading…") } }
+            }
+        } }
+        con.disconnect()
+        if (total > 0 && got != total) { part.delete(); throw java.io.IOException("the download was cut short") }
+        part.renameTo(f)
+    }
 
     /** release notes minus the GitHub-page-only bits ("Download … below", "Pick arm64 …") */
     private fun appNotes(body: String) = body.replace("\r", "").split("\n\n")
@@ -91,26 +166,10 @@ object Updater {
             a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
             return
         }
-        val f = File(a.cacheDir, "update.apk")
+        val f = fileFor(a, r)
         thread {
             try {
-                var con = URL(r.url).openConnection() as HttpURLConnection
-                con.instanceFollowRedirects = true; con.setRequestProperty("User-Agent", "OWO-app")
-                var hops = 0
-                while (con.responseCode in 300..399 && hops++ < 5) {        // GitHub hands off to its download server
-                    con = URL(con.getHeaderField("Location")).openConnection() as HttpURLConnection
-                }
-                val total = con.contentLengthLong.takeIf { it > 0 } ?: r.size
-                var got = 0L; var lastPct = -1
-                con.inputStream.use { inp -> f.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = inp.read(buf); if (n < 0) break
-                        out.write(buf, 0, n); got += n
-                        val pct = if (total > 0) (got * 100 / total).toInt() else -1
-                        if (pct != lastPct) { lastPct = pct; main.post { status(if (pct >= 0) "Downloading… $pct%" else "Downloading…") } }
-                    }
-                } }
+                if (!ready(a, r)) fetch(r, f, status)
                 main.post { status("Opening the installer…") }
                 install(a, f)
             } catch (e: Exception) {

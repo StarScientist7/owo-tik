@@ -36,6 +36,7 @@ class DownloadService : Service() {
         worker.execute {
             var last = 0L
             val nm = getSystemService(NotificationManager::class.java)
+            var failed = false
             try {
                 Bus.kind = kind
                 Bus.progress(-1f, "", title)
@@ -46,6 +47,7 @@ class DownloadService : Service() {
                         nm.notify(NOTE_FG, progressNote(this, title, p, job)) }
                 }
                 Bus.saved = saved.firstOrNull { !it.mime.startsWith("image/") || kind == "picture" }
+                Tik.labAdd(this, kind, Bus.saved?.uri, waited = false)
                 Tik.addHistory(this, kind, key, title, Bus.saved?.uri)
                 done(this, "✅ Saved to ${Tik.folderFor(kind)} · tap to open", title, Bus.saved)
                 Bus.post("✅ SAVED → ${saved.joinToString("\n") { it.name }}")
@@ -53,9 +55,12 @@ class DownloadService : Service() {
                 val why = e.message ?: "unknown error"
                 if (why == "cancelled") { done(this, "Cancelled", title); Bus.post("✖ cancelled - partial data was used") }
                 else { done(this, "❌ Download failed", "$why\nFix: tap UPDATE yt-dlp, then try again")
-                       Bus.post("❌ FAILED: $why\n› most common fix: UPDATE yt-dlp, then try again") }
+                       Bus.post("❌ FAILED: $why\n› most common fix: UPDATE yt-dlp, then try again"); failed = true }
             } finally {
-                if (pending.decrementAndGet() == 0) main.post { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+                if (pending.decrementAndGet() == 0) {
+                    main.post { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+                    if (failed) Tik.autoUpdate(this, afterFail = true)   // an old yt-dlp is the usual cause
+                }
             }
         }
         return START_NOT_STICKY
@@ -124,6 +129,9 @@ object Bus {
     private val main = Handler(Looper.getMainLooper())
     private val rx = Regex("""at\s+(\S+/s)(?:.*ETA\s+(\S+))?""")
     fun post(s: String) { last = s; active = false; main.post { listener?.invoke(s) } }
+    /** yt-dlp update news: kept in [last] so a rotated/reopened screen still shows it */
+    @Volatile var engine: ((String) -> Unit)? = null
+    fun note(s: String) { last = s; main.post { engine?.invoke(s) } }
     fun progress(p: Float, line: String, title: String) {
         if (p < 0) { lastInfo = ""; saved = null }
         val m = rx.find(line)

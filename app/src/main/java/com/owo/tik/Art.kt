@@ -46,7 +46,12 @@ class MediaArt(ctx: Context, kind: String) : View(ctx) {
         val now = SystemClock.uptimeMillis()
         val dt = if (last == 0L) 0f else (now - last).coerceAtMost(50).toFloat(); last = now
         if (spinning) { angle = (angle + dt * 0.20f) % 360f; scroll += dt * 0.045f }
-        when (kind) { "video" -> film(c); "audio" -> vinyl(c); else -> polaroid(c) }
+        when {
+            kind == "video" -> film(c)
+            kind == "audio" && cover && bmp != null -> sleeve(c)
+            kind == "audio" -> vinyl(c)
+            else -> polaroid(c)
+        }
         if (queued) {
             p.style = Paint.Style.STROKE; p.strokeWidth = d(1.5f); p.color = alpha(Pal.ink, 0.5f)
             p.pathEffect = DashPathEffect(floatArrayOf(d(5f), d(4f)), 0f)
@@ -93,19 +98,35 @@ class MediaArt(ctx: Context, kind: String) : View(ctx) {
         if (progress >= 0) { p.color = Pal.red; c.drawRect(0f, top + h - d(3f), w * progress / 100f, top + h, p) }
     }
 
+    /** shelf songs: show the album cover itself (the record is the fallback when there's no cover) */
+    var cover = false
+    private fun sleeve(c: Canvas) {
+        val b = bmp ?: return
+        val s = min(width.toFloat(), height.toFloat()) * 0.96f
+        val x0 = (width - s) / 2; val y0 = (height - s) / 2
+        r.set(x0, y0, x0 + s, y0 + s)
+        p.style = Paint.Style.FILL; p.color = Pal.card
+        p.setShadowLayer(d(5f), 0f, d(2.5f), alpha(0xFF000000.toInt(), if (Pal.dark) 0.5f else 0.25f))
+        c.drawRoundRect(r, d(8f), d(8f), p); p.clearShadowLayer()
+        c.save(); c.clipPath(Path().apply { addRoundRect(r, d(8f), d(8f), Path.Direction.CW) })
+        p.color = Color.WHITE; crop(c, b, r, p); c.restore()
+        p.style = Paint.Style.STROKE; p.strokeWidth = d(1f); p.color = alpha(if (Pal.dark) Color.WHITE else Color.BLACK, 0.10f)
+        c.drawRoundRect(r, d(8f), d(8f), p); p.style = Paint.Style.FILL
+    }
+
     // ---------- vinyl record ----------
     private fun vinyl(c: Canvas) {
         val s = min(width.toFloat(), height.toFloat())
         val arm = progress > -2f
         val cx = if (arm) width / 2f - s * 0.06f else width / 2f; val cy = height / 2f; val rad = s * 0.46f
-        p.style = Paint.Style.FILL; p.color = Pal.vinyl
+        p.style = Paint.Style.FILL; p.color = Pal.disc
+        val groove = if (Pal.dark) Color.BLACK else Color.WHITE      // grooves/shine in the opposite tone of the disc
         p.setShadowLayer(d(6f), 0f, d(3f), alpha(0xFF000000.toInt(), 0.35f)); c.drawCircle(cx, cy, rad, p); p.clearShadowLayer()
-        if (Pal.dark) { p.style = Paint.Style.STROKE; p.strokeWidth = d(1f); p.color = 0xFF333333.toInt(); c.drawCircle(cx, cy, rad, p); p.style = Paint.Style.FILL }
-        p.style = Paint.Style.STROKE; p.strokeWidth = d(0.8f); p.color = alpha(Color.WHITE, 0.07f)
+        p.style = Paint.Style.STROKE; p.strokeWidth = d(0.8f); p.color = alpha(groove, if (Pal.dark) 0.09f else 0.07f)
         var gr = rad * 0.94f
         while (gr > rad * 0.42f) { c.drawCircle(cx, cy, gr, p); gr -= rad * 0.045f }
         // light reflection stays still while the disc turns
-        p.strokeWidth = rad * 0.5f; p.color = alpha(Color.WHITE, 0.06f)
+        p.strokeWidth = rad * 0.5f; p.color = alpha(groove, 0.06f)
         r.set(cx - rad * 0.7f, cy - rad * 0.7f, cx + rad * 0.7f, cy + rad * 0.7f)
         c.drawArc(r, -60f, 30f, false, p); c.drawArc(r, 120f, 30f, false, p)
         // label (turns with the record)
@@ -115,7 +136,7 @@ class MediaArt(ctx: Context, kind: String) : View(ctx) {
         val b = bmp
         if (b != null) {
             c.save(); val path = Path().apply { addCircle(cx, cy, lr, Path.Direction.CW) }; c.clipPath(path)
-            r.set(cx - lr, cy - lr, cx + lr, cy + lr); crop(c, b, r, p); c.restore()
+            r.set(cx - lr, cy - lr, cx + lr, cy + lr); p.color = Color.WHITE; crop(c, b, r, p); c.restore()   // full strength, not the 6% shine
         } else {
             p.color = Pal.red; c.drawCircle(cx, cy, lr, p)
             p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER; p.typeface = Fonts.bold; p.textSize = lr * 0.42f

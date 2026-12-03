@@ -32,11 +32,110 @@ object Tik {
 
     fun version(c: Context): String = try { init(c); YoutubeDL.getInstance().version(c.applicationContext) ?: "bundled" } catch (e: Exception) { Log.e("OwoTik", "init", e); "engine error: ${e.message}" }
 
-    /** yt-dlp breaks every few weeks when TikTok/YouTube change - one tap updates it. */
+    // ---------- yt-dlp engine updates ----------
+    // yt-dlp breaks every few weeks when TikTok/YouTube/Instagram change. The library's own updater asks
+    // api.github.com, which allows only 60 checks an hour per network: on shared Wi-Fi (college, free hotspots)
+    // that runs out and the update fails. github.com's "latest release" redirect has no such limit.
+    @Volatile var updating = false
+    val downloading = java.util.concurrent.atomic.AtomicInteger(0)   // yt-dlp runs in progress (never swap it mid-run)
+    private const val AUTO_EVERY = 24 * 3600_000L       // ask GitHub once a day (a tiny request; downloads only if newer)
+    private const val AFTER_FAIL = 2 * 3600_000L        // after a failed download, again within 2 hours
+    private const val STALE_DAYS = 10                   // older than this, update even on mobile data (~3 MB)
+    private fun engine(c: Context) = c.getSharedPreferences("engine", Context.MODE_PRIVATE)
+
+    private fun latestTag(): String {
+        val k = URL("https://github.com/yt-dlp/yt-dlp/releases/latest").openConnection() as HttpURLConnection
+        k.instanceFollowRedirects = false; k.requestMethod = "HEAD"
+        k.connectTimeout = 15_000; k.readTimeout = 15_000; k.setRequestProperty("User-Agent", UA)
+        val code = k.responseCode; val loc = k.getHeaderField("Location"); k.disconnect()
+        return loc?.substringAfterLast("/tag/", "")?.takeIf { Regex("""[\w.\-]+""").matches(it) }
+            ?: throw java.io.IOException("GitHub answered $code")
+    }
+
+    private fun friendly(e: Exception): String {
+        val m = e.message ?: e.javaClass.simpleName
+        return when {
+            e is java.net.UnknownHostException -> "no internet (couldn't reach GitHub)"
+            e is java.net.SocketTimeoutException -> "the network is too slow right now, try again"
+            "403" in m || "429" in m -> "GitHub is refusing this network for a while. Try again later or on another network"
+            else -> m
+        }
+    }
+
+    /** Blocking. Fetches the newest yt-dlp straight from github.com; returns a message for the screen. */
     fun update(c: Context): String {
         init(c)
-        val st = YoutubeDL.getInstance().updateYoutubeDL(c.applicationContext)
-        return "${st?.name ?: "DONE"} · now ${version(c)}"
+        val app = c.applicationContext
+        engine(app).edit().putLong("checked", System.currentTimeMillis()).apply()
+        val have = YoutubeDL.getInstance().version(app)
+        val tag = try { latestTag() } catch (e: Exception) {
+            Log.w("OwoTik", "latest tag", e)
+            return try { YoutubeDL.getInstance().updateYoutubeDL(app); "yt-dlp is now ${version(app)}. Try your link again." }
+                   catch (e2: Exception) { throw java.io.IOException(friendly(e)) }
+        }
+        if (tag == have) return "yt-dlp is already the newest ($tag)."
+        val tmp = File(app.cacheDir, "yt-dlp.download")
+        try {
+            val k = URL("https://github.com/yt-dlp/yt-dlp/releases/download/$tag/yt-dlp").openConnection() as HttpURLConnection
+            k.connectTimeout = 15_000; k.readTimeout = 30_000; k.setRequestProperty("User-Agent", UA)
+            if (k.responseCode != 200) throw java.io.IOException("GitHub answered ${k.responseCode}")
+            k.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            k.disconnect()
+            val head = tmp.inputStream().use { val b = ByteArray(2); it.read(b); String(b) }
+            if (tmp.length() < 1_000_000 || (head != "#!" && head != "PK")) throw java.io.IOException("the download came out broken, try again")
+            // same place and settings the library uses, so YoutubeDL picks it up on the next run
+            val dir = File(app.noBackupFilesDir, "youtubedl-android/yt-dlp").apply { mkdirs() }
+            val part = File(dir, "yt-dlp.new")
+            tmp.copyTo(part, true)
+            if (!part.renameTo(File(dir, "yt-dlp"))) throw java.io.IOException("couldn't replace the old yt-dlp")
+            // the library's own settings file (youtubedl_common.SharedPrefsHelper): YoutubeDL.version() reads it
+            app.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE).edit()
+                .putString("dlpVersion", tag).putString("dlpVersionName", "yt-dlp $tag").commit()
+        } catch (e: Exception) { Log.w("OwoTik", "update", e); throw java.io.IOException(friendly(e)) }
+        finally { tmp.delete() }
+        return "yt-dlp updated to $tag. Try your link again."
+    }
+
+    /** Starts an update in the background; progress and the answer reach the screen through Bus (survives rotation).
+     *  Returns null when started, otherwise why not. */
+    fun updateAsync(c: Context, intro: String = ""): String? {
+        synchronized(this) {
+            if (updating) return "Already updating yt-dlp…"
+            if (downloading.get() > 0) return "Let the download finish, then update yt-dlp."
+            updating = true
+        }
+        val app = c.applicationContext
+        Bus.note(intro + if (isMetered(app)) "Updating yt-dlp (about 3 MB on mobile data)…" else "Updating yt-dlp…")
+        kotlin.concurrent.thread {
+            val msg = try { update(app) } catch (e: Exception) { "yt-dlp update failed: ${e.message}" }
+            updating = false
+            Bus.note(msg)
+        }
+        return null
+    }
+
+    /** days since the yt-dlp release in use (its version is a date, e.g. 2026.11.23); big when built-in/unknown */
+    private fun ageDays(v: String?): Long = try {
+        val d = java.time.LocalDate.parse(v!!.take(10).replace('.', '-'))
+        java.time.temporal.ChronoUnit.DAYS.between(d, java.time.LocalDate.now())
+    } catch (e: Exception) { 999 }
+
+    /** Automatic, every app open and after a failed download:
+     *  free Wi-Fi -> check daily; mobile data -> only when yt-dlp is old (10+ days) or a download just failed. */
+    fun autoUpdate(c: Context, afterFail: Boolean = false) {
+        val app = c.applicationContext
+        kotlin.concurrent.thread {
+            try {
+                if (updating || downloading.get() > 0 || !Updater.online(app)) return@thread
+                init(app)
+                val have = YoutubeDL.getInstance().version(app)
+                val stale = have == null || ageDays(have) >= STALE_DAYS
+                if (isMetered(app) && !stale && !afterFail) return@thread
+                val ago = System.currentTimeMillis() - engine(app).getLong("checked", 0)
+                if (have == null || ago > (if (afterFail) AFTER_FAIL else AUTO_EVERY))
+                    updateAsync(app, if (afterFail) "Download failed, so I'm updating yt-dlp for you. " else "")
+            } catch (e: Exception) { Log.w("OwoTik", "auto update", e) }
+        }
     }
 
     fun isMetered(c: Context) =
@@ -69,9 +168,109 @@ object Tik {
         f.readLines().map { it.split('\t') }.filter { it.size >= 4 }
     }
 
-    /** returns "date: title" of the last time you got this, or null */
+    /** returns "date: title" of the last time you got this, or null (a copy you since deleted doesn't count) */
     fun already(c: Context, type: String, key: String): String? =
-        history(c).lastOrNull { it[1] == type && it[2] == key }?.let { "${it[0]}${if (it[3].isNotBlank()) ": " + it[3] else ""}" }
+        history(c).lastOrNull { it[1] == type && it[2] == key && savedUri(c, it) != null }
+            ?.let { "${it[0]}${if (it[3].isNotBlank()) ": " + it[3] else ""}" }
+
+    /** False only when the saved file is known to be gone (deleted, or in the gallery's trash).
+     *  Old rows without a link, or any doubt, count as still there: never hide something by mistake. */
+    fun stillThere(c: Context, uri: String?): Boolean {
+        if (uri.isNullOrBlank()) return true
+        return try {
+            c.contentResolver.query(android.net.Uri.parse(uri), arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                ?.use { it.count > 0 } ?: true
+        } catch (e: Exception) { true }
+    }
+
+    /** Where this download lives now: its link, "" when we can't tell (keep showing it), or null when it's gone.
+     *  Old rows (saved before TIK kept links) are looked up by name in TIK's own folders. */
+    fun savedUri(c: Context, row: List<String>): String? {
+        val u = row.getOrNull(4)
+        if (!u.isNullOrBlank()) return if (stillThere(c, u)) u else null
+        val key = row[1] + "\u0000" + row[3]
+        synchronized(oldFound) { oldFound[key] }?.let { return it.ifEmpty { null } }
+        val found = findOld(c, row[1], row[3]) ?: return ""        // couldn't tell: never hide by mistake
+        synchronized(oldFound) { oldFound[key] = found }
+        return found.ifEmpty { null }
+    }
+    private val oldFound = HashMap<String, String>()   // per app run: "" = gone
+
+    /** a link for the file, "" if it's not in TIK's folders any more, null if the check itself failed */
+    private fun findOld(c: Context, type: String, title: String): String? {
+        // yt-dlp swaps / : ? etc. in file names, so match only the plain start of the title
+        val bit = title.split(Regex("""[^\p{L}\p{N} ,'-]+""")).map { it.trim() }.maxByOrNull { it.length }.orEmpty().take(30)
+        if (bit.length < 4) return null
+        val esc = bit.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        val cols = when (type) {
+            "audio" -> listOf(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+            "picture" -> listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            "video" -> listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            else -> listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+        }
+        return try {
+            for (col in cols) {
+                c.contentResolver.query(col, arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? ESCAPE '\\' AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                    arrayOf("%$esc%", "%OWO TIK%"), null)?.use {
+                    if (it.moveToFirst()) return android.content.ContentUris.withAppendedId(col, it.getLong(0)).toString()
+                } ?: return null
+            }
+            ""
+        } catch (e: Exception) { null }
+    }
+
+    // ---------- "Your lab" card in About: counted on this phone only, never sent anywhere ----------
+    class Lab(val video: Int, val audio: Int, val picture: Int, val bytes: Long, val waited: Int, val waitedBytes: Long)
+    private fun labPrefs(c: Context) = c.getSharedPreferences("lab", Context.MODE_PRIVATE)
+    private fun labKind(k: String) = if (k == "audio" || k == "picture") k else "video"
+
+    private fun sizeOf(c: Context, uri: String?): Long = if (uri.isNullOrBlank()) 0L else try {
+        c.contentResolver.query(android.net.Uri.parse(uri), arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: 0L
+    } catch (e: Exception) { 0L }
+
+    /** first time: count what's already in the history (sizes only for files still on the phone) */
+    private fun seedLab(c: Context): Unit = synchronized(lock) {
+        val p = labPrefs(c)
+        if (p.getBoolean("seeded", false)) return
+        val e = p.edit()
+        val n = HashMap<String, Int>(); var bytes = 0L
+        for (row in history(c)) { val k = labKind(row[1]); n[k] = (n[k] ?: 0) + 1; bytes += sizeOf(c, row.getOrNull(4)) }
+        n.forEach { (k, v) -> e.putInt(k, v) }
+        e.putLong("bytes", bytes).putBoolean("seeded", true).commit()
+    }
+
+    /** call BEFORE addHistory. waited = came through the free-Wi-Fi queue */
+    fun labAdd(c: Context, kind: String, uri: android.net.Uri?, waited: Boolean) {
+        seedLab(c)
+        val size = sizeOf(c, uri?.toString())
+        synchronized(lock) {
+            val p = labPrefs(c); val k = labKind(kind)
+            val e = p.edit().putInt(k, p.getInt(k, 0) + 1).putLong("bytes", p.getLong("bytes", 0) + size)
+            if (waited) e.putInt("waited", p.getInt("waited", 0) + 1).putLong("waitedBytes", p.getLong("waitedBytes", 0) + size)
+            e.commit()
+        }
+    }
+
+    fun lab(c: Context): Lab {
+        seedLab(c)
+        val p = labPrefs(c)
+        return Lab(p.getInt("video", 0), p.getInt("audio", 0), p.getInt("picture", 0), p.getLong("bytes", 0),
+            p.getInt("waited", 0), p.getLong("waitedBytes", 0))
+    }
+
+    /** newest [n] shelf rows whose files still exist (the history file itself is never edited) */
+    fun shelfRows(c: Context, n: Int): List<List<String>> {
+        val out = ArrayList<List<String>>()
+        for (row in history(c).asReversed()) {
+            val u = savedUri(c, row) ?: continue
+            out += if (u.isEmpty() || row.getOrNull(4) == u) row else row.take(4) + u
+            if (out.size == n) break
+        }
+        return out
+    }
 
     fun addHistory(c: Context, type: String, key: String, title: String, uri: android.net.Uri? = null) = synchronized(lock) {
         Love.saved(c)
@@ -184,6 +383,12 @@ object Tik {
      *  next run (same job id) continues where it stopped instead of starting from 0. */
     fun download(c: Context, kind: String, h: Int, url: String, job: String,
                  keepPartial: Boolean = false, progress: (Float, String) -> Unit): List<Saved> {
+        downloading.incrementAndGet()
+        try { return downloadNow(c, kind, h, url, job, keepPartial, progress) } finally { downloading.decrementAndGet() }
+    }
+
+    private fun downloadNow(c: Context, kind: String, h: Int, url: String, job: String,
+                            keepPartial: Boolean, progress: (Float, String) -> Unit): List<Saved> {
         init(c)
         val dir = File(c.cacheDir, "dl/$job").apply { mkdirs() }
         var keep = false

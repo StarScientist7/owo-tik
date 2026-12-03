@@ -3,10 +3,10 @@ package com.owo.tik
 // OWO "love tracker" (shared by every OWO app; template: ~/Projects/owo-kit/Love.kt.template).
 // Counts phones, not people: an anonymous Firebase sign-in gives each install a random uid.
 //   apps/<app>/users/<uid> = first-seen time  -> ALL-TIME
-//   apps/<app>/live/<uid>  = last heartbeat   -> LIVE (seen in the last 2 min)
+//   apps/<app>/live/<uid>  = last heartbeat   -> LIVE (seen in the last 5 s)
 //   apps/<app>/days/<day>/<uid> = {v version, c country, m model, a android sdk, o opens, s saves, t time}
-//     one row per phone per day (Uganda time); only the owner's laptop dashboard can read these.
-// Heartbeat once a minute only while the app is on screen; removed on pause. Plain REST, no SDK.
+//     one row per phone per day (UTC+3); only the owner's laptop dashboard can read these.
+// Heartbeat every 3 s only while the app is on screen; removed on pause. Plain REST, no SDK.
 
 import android.content.Context
 import android.os.Build
@@ -26,9 +26,9 @@ object Love {
     // fill these from the Firebase console (both are public by design; the database rules do the guarding)
     const val DB = "https://owo-stats-default-rtdb.europe-west1.firebasedatabase.app"
     const val KEY = "AIzaSyCLVbj9ldx5mRm_Bxtjl1fmqnthWth8ZNc"   // Firebase project owo-stats
-    private const val APP = "owo-tik"
-    private const val BEAT_MS = 60_000L
-    private const val LIVE_MS = 120_000L
+    private val APP = if (BuildConfig.DEBUG) "owo-test" else "owo-tik"   // test builds never count as real users
+    private const val BEAT_MS = 3_000L     // live means live: at most 5 s old
+    private const val LIVE_MS = 5_000L
 
     private val main = Handler(Looper.getMainLooper())
     private var token = ""; private var tokenUntil = 0L; private var uid = ""
@@ -48,8 +48,9 @@ object Love {
             k.outputStream.use { it.write(body.toByteArray()) }
         }
         val code = k.responseCode
+        // read to the end and DON'T disconnect: Android keeps the secure connection open and reuses it,
+        // so a 3-second heartbeat doesn't pay for a new TLS handshake every time (that was most of the data)
         val text = (if (code < 400) k.inputStream else k.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-        k.disconnect()
         return code to text
     }
 
@@ -131,12 +132,13 @@ object Love {
     }
     private fun keys(t: String) = if (t.trim() == "null") 0 else JSONObject(t).length()
 
+    private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)   // never stack beats on a slow network
     private val loop = object : Runnable {
         lateinit var ctx: Context
         override fun run() {
             if (!beating) return
             val c = ctx
-            thread { try { beat(c) } catch (e: Exception) { } }
+            if (inFlight.compareAndSet(false, true)) thread { try { beat(c) } catch (e: Exception) { } finally { inFlight.set(false) } }
             main.postDelayed(this, BEAT_MS)
         }
     }
