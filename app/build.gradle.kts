@@ -18,8 +18,8 @@ android {
         applicationId = "com.owo.tik"
         minSdk = 29
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
     // one small APK per phone type; install the one matching `adb shell getprop ro.product.cpu.abi`
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a"); isUniversalApk = false } }
