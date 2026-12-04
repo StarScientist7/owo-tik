@@ -354,7 +354,7 @@ class MainActivity : Activity() {
         owo.postDelayed({
             when {
                 a == "paste" -> { owo.react(a); owoSay(OwoLines.paste("https://vt.tiktok.com/x"), true) }
-                a == "saved" -> { owo.react(a); owoSay(OwoLines.saved("audio", "KONSHENS - Rest in POWER bredda"), true) }
+                a == "saved" -> { owo.react(a); owoSay(Tik.history(this).lastOrNull().let { r -> OwoLines.saved(r?.get(1) ?: "audio", r?.get(3) ?: "Lo-fi beats to study to") }, true) }
                 a == "milestone" -> { owo.react("saved"); owoSay(OwoLines.milestone(5, "Having a birthday in January is a red flag"), true) }
                 a == "failed" -> { owo.react(a); owoSay(OwoLines.failed(), true) }
                 a == "fact" -> owoSay(OwoLines.fact(), true)
@@ -615,7 +615,9 @@ class MainActivity : Activity() {
         if (type != "picture" || queued) box.addView(label(if (queued) "Waiting for Wi-Fi" else row[3], 12f,
             if (queued) Pal.muted else Pal.ink, Fonts.medium).apply { gravity = Gravity.CENTER; maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END }, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
-        if (uri != null) {
+        if (BuildConfig.DEBUG && uri?.startsWith("demo:") == true) {         // test copy screenshots: a picture from files/
+            art.bmp = android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, uri.removePrefix("demo:")).path)
+        } else if (uri != null) {
             thumbs.get(uri)?.let { art.bmp = it } ?: loader.execute {
                 val bm = try { contentResolver.loadThumbnail(Uri.parse(uri), Size(320, 320), null) } catch (e: Exception) { null }
                 if (bm != null) { thumbs.put(uri, bm); runOnUiThread { art.bmp = bm } }

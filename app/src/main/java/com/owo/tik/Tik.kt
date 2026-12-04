@@ -265,6 +265,7 @@ object Tik {
     fun shelfRows(c: Context, n: Int): List<List<String>> {
         val out = ArrayList<List<String>>()
         for (row in history(c).asReversed()) {
+            if (BuildConfig.DEBUG && row.getOrNull(4)?.startsWith("demo:") == true) { out += row; if (out.size == n) break; continue }  // test copy screenshots
             val u = savedUri(c, row) ?: continue
             out += if (u.isEmpty() || row.getOrNull(4) == u) row else row.take(4) + u
             if (out.size == n) break
