@@ -18,7 +18,8 @@ import android.widget.ScrollView
 import java.time.LocalDate
 
 class Stop(val title: String, val body: String, val targets: () -> List<View>,
-           val before: (() -> Unit)? = null, val after: (() -> Unit)? = null)
+           val before: (() -> Unit)? = null, val after: (() -> Unit)? = null,
+           val extra: Pair<String, () -> Unit>? = null)   // optional second button, e.g. "Show me the About page"
 
 class Tip(val id: String, val text: String, val stop: Stop? = null, val link: Pair<String, String>? = null)   // link = label to url
 
@@ -94,9 +95,9 @@ object Tour {
     /** Back button during a tour ends it; true = handled */
     fun back(): Boolean { val f = active ?: return false; f(); return true }
 
-    fun run(a: Activity, scroll: ScrollView, stops: List<Stop>, onEnd: () -> Unit = {}) {
+    /** root = the window to light up: the app screen by default, or a sheet's own window (the About tour) */
+    fun run(a: Activity, scroll: ScrollView, stops: List<Stop>, onEnd: () -> Unit = {}, root: FrameLayout = a.findViewById(android.R.id.content)) {
         if (active != null || stops.isEmpty()) return
-        val root = a.findViewById<FrameLayout>(android.R.id.content)
         val shade = Shade(a)
         val bubble = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
@@ -156,6 +157,7 @@ object Tour {
                     val last = n == stops.size - 1
                     if (!last) acts.addView(a.btn("Skip tour", Btn.TEXT) { end() }, lin(WRAP, WRAP))
                     acts.addView(View(a), lin(0, 1, 1f))
+                    s.extra?.let { (label, go) -> bubble.addView(a.btn(label, Btn.OUTLINE) { end(); go() }, lin(MATCH, WRAP).apply { topMargin = a.dpi(12) }) }
                     acts.addView(a.btn(if (last) (if (stops.size > 1) "Done ✓" else "Got it") else "Next", Btn.RED) {
                         if (last) end() else show(n + 1)
                     }, lin(WRAP, WRAP))

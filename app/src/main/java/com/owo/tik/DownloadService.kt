@@ -17,23 +17,35 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Runs downloads one after another in the foreground, so leaving the app (or HiOS) doesn't kill them. */
 class DownloadService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val jobGroup = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val cancelled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val pending = AtomicInteger(0)
     private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
-        if (i?.action == ACTION_CANCEL) { i.getStringExtra("job")?.let { Tik.cancel(it) }; return START_NOT_STICKY }
+        if (i?.action == ACTION_CANCEL) {
+            i.getStringExtra("job")?.let { j -> jobGroup[j]?.let { cancelled += it }; Tik.cancel(j) }    // a playlist: the rest stops too
+            return START_NOT_STICKY
+        }
         val kind = i?.getStringExtra("kind") ?: return START_NOT_STICKY
         val url = i.getStringExtra("url") ?: return START_NOT_STICKY
-        val h = i.getIntExtra("h", 1080)
+        val h = i.getIntExtra("h", Tik.BEST)
         val title = i.getStringExtra("title") ?: url
         val key = i.getStringExtra("key") ?: Tik.urlKey(url)
-        val job = "j" + System.currentTimeMillis()
+        val group = i.getStringExtra("group").orEmpty()
+        val job = "j" + System.currentTimeMillis() + "_" + startId
         pending.incrementAndGet()
         startForeground(NOTE_FG, progressNote(this, "Waiting…  $title", -1f, job),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (group.isNotEmpty()) { jobGroup[job] = group; cancelled -= group }
         worker.execute {
+            if (group.isNotEmpty() && group in cancelled) {     // the playlist was cancelled while this one waited
+                jobGroup -= job
+                if (pending.decrementAndGet() == 0) main.post { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+                return@execute
+            }
             var last = 0L
             val nm = getSystemService(NotificationManager::class.java)
             var failed = false
@@ -48,15 +60,16 @@ class DownloadService : Service() {
                 }
                 Bus.saved = saved.firstOrNull { !it.mime.startsWith("image/") || kind == "picture" }
                 Tik.labAdd(this, kind, Bus.saved?.uri, waited = false)
-                Tik.addHistory(this, kind, key, title, Bus.saved?.uri)
+                Tik.addHistory(this, kind, key, title, Bus.saved?.uri, group)
                 done(this, "✅ Saved to ${Tik.folderFor(kind)} · tap to open", title, Bus.saved)
                 Bus.post("✅ SAVED → ${saved.joinToString("\n") { it.name }}")
             } catch (e: Exception) {
                 val why = e.message ?: "unknown error"
                 if (why == "cancelled") { done(this, "Cancelled", title); Bus.post("✖ cancelled - partial data was used") }
-                else { done(this, "❌ Download failed", "$why\nFix: tap UPDATE yt-dlp, then try again")
-                       Bus.post("❌ FAILED: $why\n› most common fix: UPDATE yt-dlp, then try again"); failed = true }
+                else { done(this, "❌ Download failed", "$why\nTIK is freshening its downloader by itself. Try again in a minute.")
+                       Bus.post("❌ FAILED: $why\n› TIK is freshening its downloader by itself; try again in a minute"); failed = true }
             } finally {
+                jobGroup -= job
                 if (pending.decrementAndGet() == 0) {
                     main.post { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
                     if (failed) Tik.autoUpdate(this, afterFail = true)   // an old yt-dlp is the usual cause
@@ -73,10 +86,10 @@ class DownloadService : Service() {
         const val NOTE_FG = 1
         private val doneId = AtomicInteger(100)
 
-        fun start(c: Context, kind: String, h: Int, url: String, title: String, key: String) {
+        fun start(c: Context, kind: String, h: Int, url: String, title: String, key: String, group: String = "") {
             c.startForegroundService(Intent(c, DownloadService::class.java)
                 .putExtra("kind", kind).putExtra("h", h).putExtra("url", url)
-                .putExtra("title", title).putExtra("key", key))
+                .putExtra("title", title).putExtra("key", key).putExtra("group", group))
         }
 
         fun channel(c: Context) {

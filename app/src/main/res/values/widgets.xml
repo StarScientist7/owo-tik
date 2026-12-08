@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w_grab_widget_desc">Paste a link and download in one tap</string>
+    <string name="w_lab_widget_desc">What you\'ve saved with TIK</string>
+    <string name="w_queue_widget_desc">Links waiting for free Wi-Fi</string>
+</resources>

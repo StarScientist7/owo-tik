@@ -19,25 +19,35 @@ class QueueJob : JobService() {
                 if (stopped) return@Thread
                 val tries = if (kind == "auto") listOf("video", "audio", "picture") else listOf(kind)
                 var ok = false; var why = ""
-                for (k in tries) {
-                    if (stopped) return@Thread
-                    val id = "q" + Tik.urlKey(url).hashCode().toUInt()
-                    job = id
-                    try {
-                        val probe = if (k == "picture") null else Tik.probe(this, k, 1080, url)
-                        val s = Tik.download(this, k, 1080, url, id, keepPartial = true) { _, _ -> }.firstOrNull()
-                        Tik.labAdd(this, k, s?.uri, waited = true)
-                        Tik.addHistory(this, k, probe?.key?.ifBlank { null } ?: Tik.urlKey(url), probe?.title ?: url, s?.uri)
-                        DownloadService.done(this, "✅ Queued $k saved to ${Tik.folderFor(k)}", probe?.title ?: url, s)
-                        ok = true; break
-                    } catch (e: Exception) { why = e.message ?: "error"; if (stopped) return@Thread }
+                // failed? freshen yt-dlp (we're on free Wi-Fi) and give the link one more go before dropping it
+                for (round in 1..2) {
+                    if (round == 2) { if (ok || stopped) break; freshenYtDlp() }
+                    for (k in tries) {
+                        if (stopped) return@Thread
+                        val id = "q" + Tik.urlKey(url).hashCode().toUInt()
+                        job = id
+                        try {
+                            val probe = if (k == "picture") null else Tik.probe(this, k, Tik.BEST, url)
+                            val s = Tik.download(this, k, Tik.BEST, url, id, keepPartial = true) { _, _ -> }.firstOrNull()
+                            Tik.labAdd(this, k, s?.uri, waited = true)
+                            Tik.addHistory(this, k, probe?.key?.ifBlank { null } ?: Tik.urlKey(url), probe?.title ?: url, s?.uri, Tik.takeGroup(this, url))
+                            DownloadService.done(this, "✅ Queued $k saved to ${Tik.folderFor(k)}", probe?.title ?: url, s)
+                            ok = true; break
+                        } catch (e: Exception) { why = e.message ?: "error"; if (stopped) return@Thread }
+                    }
                 }
-                if (!ok) DownloadService.done(this, "❌ Queued download failed", "$url\n$why\nTry UPDATE yt-dlp, then queue it again")
+                if (!ok) DownloadService.done(this, "❌ Queued download failed", "$url\n$why\nTried twice; check the link, then queue it again")
                 Tik.dequeue(this, kind, url)
             }
             jobFinished(p, false)
         }.start()
         return true
+    }
+
+    /** same guard as Tik.updateAsync: never swap yt-dlp while another download runs */
+    private fun freshenYtDlp() {
+        synchronized(Tik) { if (Tik.updating || Tik.downloading.get() > 0) return; Tik.updating = true }
+        try { Tik.update(this) } catch (_: Exception) { } finally { Tik.updating = false }
     }
 
     override fun onStopJob(p: JobParameters): Boolean {   // Wi-Fi left / time limit: try again later

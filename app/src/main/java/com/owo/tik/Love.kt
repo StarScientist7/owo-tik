@@ -1,19 +1,28 @@
 package com.owo.tik
 
-// OWO "love tracker" (shared by every OWO app; template: ~/Projects/owo-kit/Love.kt.template).
+// OWO "love tracker" v3 (shared by every OWO app; template: ~/Projects/owo-kit/Love.kt.template).
 // Counts phones, not people: an anonymous Firebase sign-in gives each install a random uid.
 //   apps/<app>/users/<uid> = first-seen time  -> ALL-TIME
 //   apps/<app>/live/<uid>  = last heartbeat   -> LIVE (seen in the last 5 s)
-//   apps/<app>/days/<day>/<uid> = {v version, c country, m model, a android sdk, o opens, s saves, t time}
+//   apps/<app>/days/<day>/<uid> = {v version, c country, m model, a android sdk, o opens, s saves, i installed by, t time}
 //     one row per phone per day (UTC+3); only the owner's laptop dashboard can read these.
 // Heartbeat every 3 s only while the app is on screen; removed on pause. Plain REST, no SDK.
+// Offline use still counts: each day's numbers are kept in a small file (safe across processes) and
+// LoveJob sends any unsent days as soon as the phone is online, even if the app is never opened again.
 
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.telephony.TelephonyManager
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -25,10 +34,12 @@ import kotlin.concurrent.thread
 object Love {
     // fill these from the Firebase console (both are public by design; the database rules do the guarding)
     const val DB = "https://owo-stats-default-rtdb.europe-west1.firebasedatabase.app"
-    const val KEY = "AIzaSyCLVbj9ldx5mRm_Bxtjl1fmqnthWth8ZNc"   // Firebase project owo-stats
+    const val KEY = "AIzaSyCLVbj9ldx5mRm_Bxtjl1fmqnthWth8ZNc"   // Firebase project owo-stats (shared by all OWO apps)
     private val APP = if (BuildConfig.DEBUG) "owo-test" else "owo-tik"   // test builds never count as real users
     private const val BEAT_MS = 3_000L     // live means live: at most 5 s old
     private const val LIVE_MS = 5_000L
+    private const val KEEP_DAYS = 30       // days older than this are forgotten, sent or not
+    const val JOB_ID = 707070
 
     private val main = Handler(Looper.getMainLooper())
     private var token = ""; private var tokenUntil = 0L; private var uid = ""
@@ -76,44 +87,269 @@ object Love {
     private fun node(path: String, q: String = "") = "$DB/apps/$APP/$path.json?auth=$token$q"
     private const val NOW = "{\".sv\":\"timestamp\"}"
 
-    // ---- daily record ----
-    private fun day(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("Africa/Kampala") }
-        .format(System.currentTimeMillis() + skew)
-    private fun bump(c: Context, what: String) = synchronized(this) {
-        val p = prefs(c); val d = day()
-        if (p.getString("day", "") != d) p.edit().putString("day", d).putInt("o", 0).putInt("s", 0).apply()
-        p.edit().putInt(what, p.getInt(what, 0) + 1).putBoolean("dirty", true).apply()
+    // ---- daily records: love-days.json = { "2026-12-08": {o, s, u, so, ss, su}, ... }  (u = seconds on screen; so/ss/su = what the server already has) ----
+    private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("Africa/Kampala") }
+    private fun day(): String = fmt().format(System.currentTimeMillis() + skew)
+
+    /** read-modify-write the days file under a cross-process lock (services may run in their own process) */
+    private fun <T> days(c: Context, f: (JSONObject) -> T): T {
+        val dir = c.filesDir
+        RandomAccessFile(File(dir, "love-days.lock"), "rw").channel.use { ch ->
+            ch.lock().use {
+                val file = File(dir, "love-days.json")
+                val j = try { JSONObject(file.readText()) } catch (_: Exception) { JSONObject() }
+                migrate(c, j)
+                val r = f(j)
+                val tmp = File(dir, "love-days.json.${android.os.Process.myPid()}.tmp")
+                tmp.writeText(j.toString()); tmp.renameTo(file)
+                return r
+            }
+        }
     }
-    /** a file was saved (call from anywhere, even with the app closed); sent with the next heartbeat */
-    fun saved(c: Context) = bump(c, "s")
+    /** v2 kept only today's numbers in prefs: carry them over once */
+    private fun migrate(c: Context, j: JSONObject) {
+        val p = prefs(c); val d = p.getString("day", null) ?: return
+        if (p.getBoolean("dirty", false) && !j.has(d)) j.put(d, JSONObject().put("o", p.getInt("o", 0)).put("s", p.getInt("s", 0)))
+        p.edit().remove("day").remove("o").remove("s").remove("dirty").remove("sent").commit()
+    }
+    private fun unsent(d: JSONObject) = d.optInt("o") != d.optInt("so", -1) || d.optInt("s") != d.optInt("ss", -1) || d.optInt("u") != d.optInt("su", 0)
+
+    private fun bump(c: Context, what: String) {
+        try {
+            val d = day()
+            days(c) { j -> (j.optJSONObject(d) ?: JSONObject().also { j.put(d, it) }).let { it.put(what, it.optInt(what) + 1) } }
+            schedule(c)
+        } catch (_: Exception) { }   // e.g. a service running before the phone's first unlock: skip, never crash
+    }
+
+    /** time on screen: counted from resume to pause, at most 3 h per visit (a phone left on with the app open) */
+    private var openedAt = 0L
+    private fun addTime(c: Context, secs: Int) {
+        if (secs <= 0) return
+        try {
+            val d = day()
+            days(c) { j -> (j.optJSONObject(d) ?: JSONObject().also { j.put(d, it) }).let { it.put("u", (it.optInt("u") + secs).coerceAtMost(86_400)) } }
+            schedule(c)
+        } catch (_: Exception) { }
+    }
+
+    /** a file was saved (call from anywhere, even with the app closed); sent when the phone is online */
+    fun saved(c: Context) = bump(c.applicationContext, "s")
+
     private fun country(c: Context): String = try {
         val t = c.getSystemService(TelephonyManager::class.java)
         listOf(t?.networkCountryIso, t?.simCountryIso, Locale.getDefault().country).firstOrNull { !it.isNullOrBlank() }
     } catch (e: Exception) { null }?.uppercase()?.take(3) ?: "?"
     private fun model() = (if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
         else "${Build.MANUFACTURER} ${Build.MODEL}").trim().take(60)
-    private fun sendDay(c: Context) {
-        val p = prefs(c); val d = day()
-        if (p.getString("day", "") != d) p.edit().putString("day", d).putInt("o", 0).putInt("s", 0).putBoolean("dirty", true).apply()
-        if (!p.getBoolean("dirty", false) && p.getString("sent", "") == d) return
-        val j = JSONObject().put("v", Updater.current(c).take(20)).put("c", country(c)).put("m", model())
-            .put("a", Build.VERSION.SDK_INT).put("o", p.getInt("o", 0).coerceIn(0, 1000)).put("s", p.getInt("s", 0).coerceIn(0, 10000))
-            .put("t", JSONObject().put(".sv", "timestamp"))
-        val (code, _) = http("PUT", node("days/$d/$uid"), j.toString())
-        if (code == 200) p.edit().putBoolean("dirty", false).putString("sent", d).apply()
+
+    /** which app first installed this one: a browser, WhatsApp, Xender, Files... ("?" if Android won't say).
+     *  Remembered on first sight, because after an in-app update Android names the app itself instead. */
+    fun installedBy(c: Context): String = try {
+        val p = prefs(c)
+        p.getString("i", null) ?: run {
+            val pm = c.packageManager
+            val who = (if (Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(c.packageName).let { it.initiatingPackageName ?: it.installingPackageName }
+                       else @Suppress("DEPRECATION") pm.getInstallerPackageName(c.packageName))?.take(60) ?: "?"
+            if (who == c.packageName) who else who.also { if (it != "?") p.edit().putString("i", it).apply() }
+        }
+    } catch (_: Exception) { "?" }
+
+    /** send every unsent day (newest first); forget days older than KEEP_DAYS */
+    private fun sendDays(c: Context) {
+        val cutoff = fmt().format(System.currentTimeMillis() + skew - KEEP_DAYS * 86_400_000L)
+        val todo = days(c) { j ->
+            j.keys().asSequence().toList().forEach { k -> if (k < cutoff) j.remove(k) }
+            j.keys().asSequence().filter { unsent(j.getJSONObject(it)) }.sortedDescending()
+                .map { it to Triple(j.getJSONObject(it).optInt("o"), j.getJSONObject(it).optInt("s"), j.getJSONObject(it).optInt("u")) }.toList()
+        }
+        for ((d, osu) in todo) {
+            val (o, s, u) = osu
+            val row = JSONObject().put("v", Updater.current(c).take(20)).put("c", country(c)).put("m", model())
+                .put("a", Build.VERSION.SDK_INT).put("o", o.coerceIn(0, 1000)).put("s", s.coerceIn(0, 10000)).put("u", u.coerceIn(0, 86_400)).put("i", installedBy(c))
+                .put("t", JSONObject().put(".sv", "timestamp"))
+            val (code, _) = http("PUT", node("days/$d/$uid"), row.toString())
+            if (code != 200) return                       // try again later
+            days(c) { all -> all.optJSONObject(d)?.put("so", o)?.put("ss", s)?.put("su", u) }
+        }
+    }
+    private fun anyUnsent(c: Context) = try { days(c) { j -> j.keys().asSequence().any { unsent(j.getJSONObject(it)) } } } catch (_: Exception) { false }
+
+    /** the first time ever: join the all-time list */
+    private fun join(c: Context) {
+        val p = prefs(c)
+        if (!p.getBoolean("counted", false)) {
+            val (code, _) = http("PUT", node("users/$uid"), NOW)
+            if (code == 200 || code == 401) p.edit().putBoolean("counted", true).apply()   // 401 = already there
+        }
     }
 
     private fun beat(c: Context) {
         if (!ready(c) || !auth(c)) return
-        val p = prefs(c)
-        if (!p.getBoolean("counted", false)) {          // first time ever: join the all-time list
-            val (code, _) = http("PUT", node("users/$uid"), NOW)
-            if (code == 200 || code == 401) p.edit().putBoolean("counted", true).apply()   // 401 = already there
-        }
+        join(c)
         val (code, text) = http("PUT", node("live/$uid"), NOW)
         if (code == 200) text.trim().toLongOrNull()?.let { skew = it - System.currentTimeMillis() }
-        sendDay(c)
+        sendDays(c)
+        if (pendingFeedback(c) > 0) sendFeedback(c)
+        checkReplies(c)
+        invites(c)
     }
+
+    // ---- invites: invites/codes/<CODE> = uid (each phone claims one 5-character code),
+    //      invites/to/<uid> = who invited this phone (once), invites/by/<inviter>/<uid> = {p app, t} (the inviter counts these) ----
+    private const val ABC = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"     // no 0/O or 1/I to mix up
+    private fun codeFor(u: String, salt: Int): String {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest("$u#$salt".toByteArray())
+        return (0 until 5).map { ABC[(h[it].toInt() and 0xff) % ABC.length] }.joinToString("")
+    }
+    /** this phone's invite code (null until it has been claimed online) */
+    fun myCode(c: Context): String? = prefs(c).getString("code", null)
+    /** friends who used this phone's code */
+    fun brought(c: Context): Int = prefs(c).getInt("brought", 0)
+    /** friends who joined since the last cheer; marks them cheered (shown once) */
+    fun newFriends(c: Context): Int {
+        val p = prefs(c); val n = p.getInt("brought", 0); val s = p.getInt("cheered", 0)
+        return if (n > s) { p.edit().putInt("cheered", n).apply(); n - s } else 0
+    }
+    /** ask a new install (first week, never asked, not already thanked) for a friend's code */
+    fun shouldAskInvite(c: Context): Boolean = try {
+        val p = prefs(c)
+        !p.getBoolean("askedInvite", false) && !p.getBoolean("invited", false) &&
+            System.currentTimeMillis() - c.packageManager.getPackageInfo(c.packageName, 0).firstInstallTime < 7 * 86_400_000L
+    } catch (_: Exception) { false }
+    fun askedInvite(c: Context) = prefs(c).edit().putBoolean("askedInvite", true).apply()
+
+    private var inviteCheck = 0L
+    /** claim a code once, then refresh the friends count (at most every 10 minutes) */
+    private fun invites(c: Context) {
+        if (System.currentTimeMillis() - inviteCheck < 10 * 60_000L) return
+        inviteCheck = System.currentTimeMillis()
+        val p = prefs(c)
+        if (p.getString("code", null) == null) for (salt in 0 until 6) {
+            val code = codeFor(uid, salt)
+            val (k, _) = http("PUT", "$DB/invites/codes/$code.json?auth=$token", "\"$uid\"")
+            if (k == 200) { p.edit().putString("code", code).apply(); break }
+            val (k2, t2) = http("GET", "$DB/invites/codes/$code.json?auth=$token")     // taken: by us already, or by someone else
+            if (k2 == 200 && t2.trim() == "\"$uid\"") { p.edit().putString("code", code).apply(); break }
+        }
+        val (k, t) = http("GET", "$DB/invites/by/$uid.json?auth=$token&shallow=true")
+        if (k == 200) p.edit().putInt("brought", keys(t)).apply()
+    }
+
+    /** a friend's code typed on this phone: done(null) = thanked, else the reason to show */
+    fun redeem(c0: Context, typed: String, done: (String?) -> Unit) {
+        val c = c0.applicationContext
+        val code = typed.uppercase().filter { it in ABC }
+        thread {
+            val r = try {
+                if (code.length != 5) "Codes have 5 letters and numbers."
+                else if (!(ready(c) && auth(c))) "No internet right now. Try again in a bit."
+                else {
+                    val (k, t) = http("GET", "$DB/invites/codes/$code.json?auth=$token")
+                    val who = if (k == 200 && t.trim() != "null") t.trim().trim('"') else ""
+                    if (who.isBlank()) "Hmm, nobody has that code. Check it with your friend?"
+                    else if (who == uid) "That's your own code. Nice try 😄"
+                    else {
+                        val body = JSONObject().put("to/$uid", who)
+                            .put("by/$who/$uid", JSONObject().put("p", APP).put("t", JSONObject().put(".sv", "timestamp")))
+                        if (http("PATCH", "$DB/invites.json?auth=$token", body.toString()).first == 200) null
+                        else "This phone has already thanked a friend."
+                    }
+                }
+            } catch (_: Exception) { "No internet right now. Try again in a bit." }
+            if (r == null || r.startsWith("This phone has already")) prefs(c).edit().putBoolean("invited", true).apply()
+            main.post { done(r) }
+        }
+    }
+
+    // ---- replies from STAR: replies/<uid>/<ms> {m, q, t}, readable only by this phone; each shown once ----
+    class Reply(val id: String, val message: String, val quote: String)
+    /** set by the screen while it's showing; a reply waits on the server until there's someone to show it to */
+    @Volatile var onReply: ((Reply) -> Unit)? = null
+    private var lastReplyCheck = 0L
+    private fun checkReplies(c: Context) {
+        val now = System.currentTimeMillis()
+        if (onReply == null || now - lastReplyCheck < 60_000L) return
+        lastReplyCheck = now
+        val (code, text) = http("GET", "$DB/replies/$uid.json?auth=$token")
+        if (code != 200 || text.trim() == "null") return
+        val j = JSONObject(text); val p = prefs(c)
+        val seen = p.getStringSet("repliesSeen", emptySet())!!
+        for (k in j.keys().asSequence().filter { it !in seen }.sorted()) {
+            val o = j.optJSONObject(k) ?: continue
+            val r = Reply(k, o.optString("m"), o.optString("q"))
+            main.post {
+                val show = onReply ?: return@post
+                p.edit().putStringSet("repliesSeen", (p.getStringSet("repliesSeen", emptySet())!! + k).toSet()).apply()
+                show(r)
+            }
+        }
+    }
+
+    // ---- feedback: kept in love-feedback.json until it reaches the inbox (works offline; LoveJob sends it later) ----
+    private fun fbFile(c: Context) = File(c.filesDir, "love-feedback.json")
+    @Synchronized private fun <T> fbList(c: Context, f: (org.json.JSONArray) -> T): T {
+        val file = fbFile(c)
+        val a = try { org.json.JSONArray(file.readText()) } catch (_: Exception) { org.json.JSONArray() }
+        val r = f(a)
+        val tmp = File(c.filesDir, "love-feedback.json.tmp"); tmp.writeText(a.toString()); tmp.renameTo(file)
+        return r
+    }
+    fun pendingFeedback(c: Context): Int = try { if (!fbFile(c).exists()) 0 else fbList(c) { it.length() } } catch (_: Exception) { 0 }
+
+    /** save the message, then try to send it now; done(true) = it reached the inbox, false = it will go when there's internet */
+    fun feedback(c0: Context, message: String, reach: String, done: (Boolean) -> Unit) {
+        val c = c0.applicationContext
+        fbList(c) { it.put(JSONObject().put("m", message.trim().take(1000)).put("r", reach.trim().take(120)).put("at", System.currentTimeMillis())) }
+        schedule(c)
+        thread {
+            val ok = try { ready(c) && auth(c) && sendFeedback(c) } catch (_: Exception) { false }
+            main.post { done(ok) }
+        }
+    }
+
+    /** oldest first; the inbox takes one message a minute per phone, so the rest wait for the next try */
+    private fun sendFeedback(c: Context): Boolean {
+        while (true) {
+            val item = fbList(c) { if (it.length() == 0) null else it.getJSONObject(0) } ?: return true
+            val msg = JSONObject().put("p", APP).put("m", item.optString("m")).put("r", item.optString("r"))
+                .put("v", Updater.current(c).take(20)).put("c", country(c)).put("d", model()).put("t", JSONObject(NOW))
+            val body = JSONObject().put("feedback/${uid}_${item.optLong("at")}", msg).put("fbLast/$uid", JSONObject(NOW))
+                .put("fbPing", JSONObject(NOW))          // "a letter arrived" (no content) for STAR's phone
+            val (code, _) = http("PATCH", "$DB/.json?auth=$token", body.toString())
+            if (code != 200) return false
+            fbList(c) { a -> if (a.length() > 0 && a.getJSONObject(0).optLong("at") == item.optLong("at")) a.remove(0) }
+        }
+    }
+
+    // ---- crash notes (Crash.kt): one a minute per phone, like letters ----
+    private fun sendCrashes(c: Context): Boolean {
+        while (true) {
+            val item = Crash.notes(c) { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { !it.optBoolean("sent") } } ?: return true
+            val n = JSONObject().put("p", APP).put("e", item.optString("e")).put("w", item.optString("w")).put("s", item.optString("s"))
+                .put("v", item.optString("v")).put("d", model()).put("a", Build.VERSION.SDK_INT).put("t", JSONObject(NOW))
+            val body = JSONObject().put("crashes/${uid}_${item.optLong("at")}", n).put("crLast/$uid", JSONObject(NOW))
+            val (code, _) = http("PATCH", "$DB/.json?auth=$token", body.toString())
+            if (code != 200) return false
+            Crash.notes(c) { a -> for (i in 0 until a.length()) { val x = a.getJSONObject(i); if (x.optLong("at") == item.optLong("at")) x.put("sent", true) } }
+        }
+    }
+
+    /** ask Android to run LoveJob once the phone has any internet (kept across restarts) */
+    fun schedule(c: Context) {
+        try {
+            val js = c.getSystemService(JobScheduler::class.java)
+            if (js.getPendingJob(JOB_ID) != null) return
+            js.schedule(JobInfo.Builder(JOB_ID, ComponentName(c, LoveJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build())
+        } catch (_: Exception) { }
+    }
+
+    /** LoveJob's work: returns true when something is still unsent (Android retries later) */
+    fun backgroundSend(c: Context): Boolean = try {
+        if (ready(c) && auth(c)) { join(c); sendDays(c); if (pendingFeedback(c) > 0) sendFeedback(c); if (Crash.pending(c) > 0) sendCrashes(c) }
+        anyUnsent(c) || pendingFeedback(c) > 0 || Crash.pending(c) > 0
+    } catch (_: Exception) { true }
 
     /** fetch both numbers (background); done() on the main thread */
     fun count(c: Context, done: () -> Unit) {
@@ -145,14 +381,28 @@ object Love {
 
     fun resume(c: Context) {
         if (DB.isBlank() || beating) return
-        bump(c.applicationContext, "o")      // one app open
-        beating = true; loop.ctx = c.applicationContext; main.post(loop)
+        val app = c.applicationContext
+        thread { bump(app, "o"); if (Crash.pending(app) > 0) schedule(app) }      // one app open; crash notes go via LoveJob
+        beating = true; loop.ctx = app; main.post(loop)
+        openedAt = android.os.SystemClock.elapsedRealtime()
     }
 
     fun pause(c: Context) {
         if (!beating) return
         beating = false; main.removeCallbacks(loop)
         val app = c.applicationContext
+        val secs = if (openedAt > 0) ((android.os.SystemClock.elapsedRealtime() - openedAt) / 1000).toInt().coerceIn(0, 3 * 3600) else 0
+        openedAt = 0L
+        if (secs > 0) thread { addTime(app, secs) }
         thread { try { if (ready(app) && token.isNotBlank()) http("DELETE", node("live/$uid")) } catch (e: Exception) { } }
     }
+}
+
+/** Sends the love tracker's unsent days whenever Android sees internet, with or without the app open. */
+class LoveJob : JobService() {
+    override fun onStartJob(p: JobParameters): Boolean {
+        thread { val again = Love.backgroundSend(applicationContext); jobFinished(p, again) }
+        return true
+    }
+    override fun onStopJob(p: JobParameters) = true
 }

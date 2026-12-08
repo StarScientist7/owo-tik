@@ -18,7 +18,7 @@
         <package android:name="com.owo.sentinel" />
     </queries>
 
-    <application
+    <application android:name=".OwoApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -49,5 +49,22 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <service android:name=".LoveJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".GrabWidget" android:exported="false" android:label="Grab a link">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_grab_widget" />
+        </receiver>
+        <receiver android:name=".LabWidget" android:exported="false" android:label="Your lab">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_lab_widget" />
+        </receiver>
+        <receiver android:name=".QueueWidget" android:exported="false" android:label="Wi-Fi queue">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_queue_widget" />
+        </receiver>
+            <!-- Share > Send the app itself: serves the copied APK to the app the user picks -->
+        <provider android:name=".ApkProvider" android:authorities="${applicationId}.apkshare"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

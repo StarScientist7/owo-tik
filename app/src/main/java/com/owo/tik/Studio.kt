@@ -138,8 +138,10 @@ fun Activity.ask(title: String, msg: String, yes: String, no: String?, onNo: () 
 
 fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List<Pair<String, String>>, repo: String,
                         onUpdate: (() -> Unit)? = null, onSupport: (() -> Unit)? = null, love: Boolean = false,
-                        extra: (() -> View)? = null, onTour: (() -> Unit)? = null, sound: Boolean = false) {
+                        extra: (() -> View)? = null, onTour: (() -> Unit)? = null, sound: Boolean = false,
+                        extraStop: Pair<String, String>? = null, tour: Boolean = false) {
     val (dlg, box) = openSheet()
+    val stops = ArrayList<Stop>()      // the About tour, built alongside the sheet
     box.addView(ImageView(this).apply { setImageResource(applicationInfo.icon) }, lin(dpi(68), dpi(68)))
     box.addView(label(name, 28f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(8) })
     val ver = packageManager.getPackageInfo(packageName, 0).versionName
@@ -147,9 +149,12 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     box.addView(hand(tagline, 22f), lin(WRAP, WRAP).apply { topMargin = dpi(6) })
     box.addView(label(blurb, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
         lin(MATCH, WRAP).apply { topMargin = dpi(12) })
-    if (love) box.addView(loveCard(dlg), lin(MATCH, WRAP).apply { topMargin = dpi(16) })
-    extra?.let { box.addView(it(), lin(MATCH, WRAP).apply { topMargin = dpi(12) }) }
+    if (love) loveCard(dlg).let { v -> box.addView(v, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        stops += Stop("the love tracker", "How many phones are using $name right now, and how many have ever opened it. Just counts, never names.", { listOf(v) }) }
+    extra?.let { e -> e().let { v -> box.addView(v, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        extraStop?.let { (t, b) -> stops += Stop(t, b, { listOf(v) }) } } }
     box.addView(View(this), lin(1, dpi(14)))
+    val details = ArrayList<View>()
     val all = listOf("PART OF" to "The OWO apps") + rows +
         listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)", "SOURCE" to "github.com/$repo")
     for ((k, v) in all) {
@@ -158,8 +163,9 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
         r.addView(caps(k), lin(dpi(92), WRAP))
         r.addView(label(v, 14f, if (k == "SOURCE") Pal.red else Pal.ink), lin(0, WRAP, 1f))
         if (k == "SOURCE") r.setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo"))) }
-        box.addView(r, lin(MATCH, WRAP))
+        box.addView(r, lin(MATCH, WRAP)); details += r
     }
+    stops += Stop("the details", "What this app is part of, the fonts it uses, and its source code: tap SOURCE to see every line on GitHub.", { details })
     if (sound) {   // SOUNDS on/off row
         box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
         val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11)) }
@@ -168,12 +174,40 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
         fun bind() { v.text = if (Sound.on) "On  ·  quiet when the phone is on silent" else "Off"; v.setTextColor(if (Sound.on) Pal.green else Pal.muted) }
         bind(); r.setOnClickListener { Sound.on = !Sound.on; bind(); Sound.play("paste") }
         box.addView(r, lin(MATCH, WRAP))
+        stops += Stop("sounds", "Tap to turn the little sounds on or off. They stay quiet whenever your phone is on silent.", { listOf(r) })
     }
-    onSupport?.let { f -> box.addView(btn("Support OWO ♥", Btn.RED) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) }) }
-    onUpdate?.let { f -> box.addView(btn("Check for updates", Btn.OUTLINE) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) }) }
-    onTour?.let { f -> box.addView(btn("Show me around again", Btn.OUTLINE) { dlg.dismiss(); f() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) }) }
-    box.addView(btn("Close") { dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+    onSupport?.let { f -> btn("Support & feedback ♥", Btn.RED) { dlg.dismiss(); f() }.let { b -> box.addView(b, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+        stops += Stop("support & feedback", "Tell OWO what you think (an idea, a bug, a kind word), straight to the person who makes it. And if OWO helps you, a small tip is welcome. Totally optional.", { listOf(b) }) } }
+    // the little tools: one row of drawn tiles instead of a stack of buttons (room for more later, same height)
+    val tools = LinearLayout(this)
+    val doodles = mutableListOf<Doodle>()
+    fun tile(word: String, d: Doodle, go: () -> Unit) {
+        val t = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(0, dpi(12), 0, dpi(10)); background = shape(Pal.card, dp(18f), dpi(1), Pal.line)
+            contentDescription = word; isClickable = true
+            setOnClickListener { d.sketch(0, 300); Sound.play("paste", 0.6f); postDelayed({ dlg.dismiss(); go() }, 330) }
+        }
+        t.addView(d, lin(dpi(40), dpi(40)))
+        t.addView(TextView(this).apply { text = word; textSize = 17f; setTextColor(Pal.ink); typeface = Fonts.hand; gravity = Gravity.CENTER },
+            lin(MATCH, WRAP).apply { topMargin = dpi(6) })
+        tools.addView(t, lin(0, WRAP, 1f).apply { if (tools.childCount > 0) leftMargin = dpi(8) })
+        doodles += d
+    }
+    onUpdate?.let { f -> tile("Updates", Doodle(this, "M14,30 L42,30 L42,84 L14,84 Z M20,22 L36,22 L36,30 M42,42 L88,42 L88,72 L42,72", accent = "M86,8 L86,24 M78,16 L94,16 M82,12 L90,20 M90,12 L82,20", mark = "M50,47 L54,47 M60,47 L64,47 M70,47 L74,47 M80,47 L84,47 M50,67 L54,67 M60,67 L64,67 M70,67 L74,67 M80,67 L84,67", inkC = Pal.ink, accentC = Pal.gold, markC = Pal.red), f) }
+    onTour?.let { f -> tile("Tour", Doodle(this, "M18,12 L82,12 L82,88 L18,88 Z M26,20 L74,20 L74,66 L26,66 Z", accent = "M50,58 C43,50 39,44 39,38 C39,31 44,27 50,27 C56,27 61,31 61,38 C61,44 57,50 50,58 Z O50,38,4", mark = "M30,78 C36,73 40,83 46,77 C52,72 56,82 64,77 L70,77", inkC = Pal.ink, accentC = Pal.red, markC = Pal.gold), f) }
+    if (tools.childCount > 0) {
+        box.addView(tools, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        stops += Stop("the little tools", "Updates checks for a new version right now. Tour replays the walk-through.", { listOf(tools) })
+    }
+    dlg.setOnShowListener { doodles.forEachIndexed { n, d -> d.sketch(250L + n * 110L) } }
+    var touring = false
+    dlg.setOnDismissListener { if (touring) Tour.back() }      // closing the sheet mid-About-tour ends that tour (only that one)
     dlg.show()
+    if (tour) box.postDelayed({
+        touring = true
+        Tour.run(this, box.parent as ScrollView, stops, onEnd = { touring = false }, root = dlg.findViewById(android.R.id.content))
+    }, 450)
 }
 
 /** ♥ love tracker: phones using the app right now + every phone that ever opened it (see Love.kt) */

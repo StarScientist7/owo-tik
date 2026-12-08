@@ -38,7 +38,7 @@ object Tik {
     // that runs out and the update fails. github.com's "latest release" redirect has no such limit.
     @Volatile var updating = false
     val downloading = java.util.concurrent.atomic.AtomicInteger(0)   // yt-dlp runs in progress (never swap it mid-run)
-    private const val AUTO_EVERY = 24 * 3600_000L       // ask GitHub once a day (a tiny request; downloads only if newer)
+    private const val AUTO_EVERY = 10 * 60_000L         // free Wi-Fi: ask GitHub on every open (10 min apart; downloads only if newer)
     private const val AFTER_FAIL = 2 * 3600_000L        // after a failed download, again within 2 hours
     private const val STALE_DAYS = 10                   // older than this, update even on mobile data (~3 MB)
     private fun engine(c: Context) = c.getSharedPreferences("engine", Context.MODE_PRIVATE)
@@ -70,19 +70,21 @@ object Tik {
         val have = YoutubeDL.getInstance().version(app)
         val tag = try { latestTag() } catch (e: Exception) {
             Log.w("OwoTik", "latest tag", e)
-            return try { YoutubeDL.getInstance().updateYoutubeDL(app); "yt-dlp is now ${version(app)}. Try your link again." }
+            return try { YoutubeDL.getInstance().updateYoutubeDL(app); "yt-dlp is now ${version(app)}." }
                    catch (e2: Exception) { throw java.io.IOException(friendly(e)) }
         }
         if (tag == have) return "yt-dlp is already the newest ($tag)."
         val tmp = File(app.cacheDir, "yt-dlp.download")
         try {
-            val k = URL("https://github.com/yt-dlp/yt-dlp/releases/download/$tag/yt-dlp").openConnection() as HttpURLConnection
-            k.connectTimeout = 15_000; k.readTimeout = 30_000; k.setRequestProperty("User-Agent", UA)
-            if (k.responseCode != 200) throw java.io.IOException("GitHub answered ${k.responseCode}")
-            k.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-            k.disconnect()
+            val base = "https://github.com/yt-dlp/yt-dlp/releases/download/$tag"
+            // the release's own checksum list first (tiny): no match, no swap
+            val want = String(fetch("$base/SHA2-256SUMS").readBytes()).lineSequence()
+                .map { it.trim().split(Regex("\\s+\\*?")) }.firstOrNull { it.size == 2 && it[1] == "yt-dlp" }?.get(0)?.lowercase()
+                ?: throw java.io.IOException("couldn't read yt-dlp's checksum list, try again")
+            fetch("$base/yt-dlp").use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
             val head = tmp.inputStream().use { val b = ByteArray(2); it.read(b); String(b) }
             if (tmp.length() < 1_000_000 || (head != "#!" && head != "PK")) throw java.io.IOException("the download came out broken, try again")
+            if (sha256(tmp) != want) throw java.io.IOException("the download didn't match yt-dlp's checksum, so I kept the old one")
             // same place and settings the library uses, so YoutubeDL picks it up on the next run
             val dir = File(app.noBackupFilesDir, "youtubedl-android/yt-dlp").apply { mkdirs() }
             val part = File(dir, "yt-dlp.new")
@@ -93,23 +95,37 @@ object Tik {
                 .putString("dlpVersion", tag).putString("dlpVersionName", "yt-dlp $tag").commit()
         } catch (e: Exception) { Log.w("OwoTik", "update", e); throw java.io.IOException(friendly(e)) }
         finally { tmp.delete() }
-        return "yt-dlp updated to $tag. Try your link again."
+        return "yt-dlp updated to $tag."
+    }
+
+    /** GET that follows GitHub's redirect to its download server; caller closes the stream */
+    private fun fetch(url: String): java.io.InputStream {
+        val k = URL(url).openConnection() as HttpURLConnection
+        k.connectTimeout = 15_000; k.readTimeout = 30_000; k.setRequestProperty("User-Agent", UA)
+        if (k.responseCode != 200) { k.disconnect(); throw java.io.IOException("GitHub answered ${k.responseCode}") }
+        return k.inputStream
+    }
+
+    fun sha256(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Starts an update in the background; progress and the answer reach the screen through Bus (survives rotation).
      *  Returns null when started, otherwise why not. */
-    fun updateAsync(c: Context, intro: String = ""): String? {
+    fun updateAsync(c: Context, intro: String = "", silent: Boolean = false): String? {
         synchronized(this) {
             if (updating) return "Already updating yt-dlp…"
             if (downloading.get() > 0) return "Let the download finish, then update yt-dlp."
             updating = true
         }
         val app = c.applicationContext
-        Bus.note(intro + if (isMetered(app)) "Updating yt-dlp (about 3 MB on mobile data)…" else "Updating yt-dlp…")
+        if (!silent) Bus.note(intro + if (isMetered(app)) "Updating yt-dlp (about 3 MB on mobile data)…" else "Updating yt-dlp…")
         kotlin.concurrent.thread {
-            val msg = try { update(app) } catch (e: Exception) { "yt-dlp update failed: ${e.message}" }
+            val msg = try { update(app); if (intro.isNotEmpty()) "All set. Try your link again." else "" } catch (e: Exception) { if (silent) "" else "yt-dlp update failed: ${e.message}" }
             updating = false
-            Bus.note(msg)
+            if (!silent && msg.isNotEmpty()) Bus.note(msg)
         }
         return null
     }
@@ -121,7 +137,7 @@ object Tik {
     } catch (e: Exception) { 999 }
 
     /** Automatic, every app open and after a failed download:
-     *  free Wi-Fi -> check daily; mobile data -> only when yt-dlp is old (10+ days) or a download just failed. */
+     *  free Wi-Fi -> check on every open; mobile data -> only when yt-dlp is old (10+ days) or a download just failed. */
     fun autoUpdate(c: Context, afterFail: Boolean = false) {
         val app = c.applicationContext
         kotlin.concurrent.thread {
@@ -133,7 +149,7 @@ object Tik {
                 if (isMetered(app) && !stale && !afterFail) return@thread
                 val ago = System.currentTimeMillis() - engine(app).getLong("checked", 0)
                 if (have == null || ago > (if (afterFail) AFTER_FAIL else AUTO_EVERY))
-                    updateAsync(app, if (afterFail) "Download failed, so I'm updating yt-dlp for you. " else "")
+                    updateAsync(app, if (afterFail) "Download failed, so I'm updating yt-dlp for you. " else "", silent = !afterFail)   // app open: quietly
             } catch (e: Exception) { Log.w("OwoTik", "auto update", e) }
         }
     }
@@ -160,7 +176,7 @@ object Tik {
         return u.trimEnd('/')
     }
 
-    private fun histFile(c: Context) = File(c.filesDir, "tik-history.tsv")   // date \t type \t key \t title [\t saved uri]
+    private fun histFile(c: Context) = File(c.filesDir, "tik-history.tsv")   // date \t type \t key \t title [\t saved uri [\t playlist]]
     private val lock = Any()
 
     fun history(c: Context): List<List<String>> = synchronized(lock) {
@@ -252,6 +268,7 @@ object Tik {
             if (waited) e.putInt("waited", p.getInt("waited", 0) + 1).putLong("waitedBytes", p.getLong("waitedBytes", 0) + size)
             e.commit()
         }
+        Widgets.refresh(c)
     }
 
     fun lab(c: Context): Lab {
@@ -267,18 +284,57 @@ object Tik {
         for (row in history(c).asReversed()) {
             if (BuildConfig.DEBUG && row.getOrNull(4)?.startsWith("demo:") == true) { out += row; if (out.size == n) break; continue }  // test copy screenshots
             val u = savedUri(c, row) ?: continue
-            out += if (u.isEmpty() || row.getOrNull(4) == u) row else row.take(4) + u
+            out += if (u.isEmpty() || row.getOrNull(4) == u) row else row.take(4) + u + row.drop(5)
             if (out.size == n) break
         }
         return out
     }
 
-    fun addHistory(c: Context, type: String, key: String, title: String, uri: android.net.Uri? = null) = synchronized(lock) {
-        Love.saved(c)
+    fun addHistory(c: Context, type: String, key: String, title: String, uri: android.net.Uri? = null, group: String = "") = synchronized(lock) {
+        Love.saved(c); TipJar.happy(c)
         if (key.isBlank()) return
         val d = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        histFile(c).appendText("$d\t$type\t$key\t${title.replace('\t', ' ').replace('\n', ' ')}\t${uri ?: ""}\n")
+        val g = if (group.isBlank()) "" else "\t" + group.replace('\t', ' ').replace('\n', ' ')
+        histFile(c).appendText("$d\t$type\t$key\t${title.replace('\t', ' ').replace('\n', ' ')}\t${uri ?: ""}$g\n")
     }
+
+    // ---------- PLAYLISTS: list what's in it (titles + lengths only, nothing is downloaded) ----------
+    data class PlItem(val url: String, val title: String, val dur: Int, val key: String)
+    data class Playlist(val title: String, val items: List<PlItem>)
+    private val PL_HINT = Regex("""[?&]list=|/playlist|/sets/|/album""", RegexOption.IGNORE_CASE)
+    fun looksLikePlaylist(url: String) = PL_HINT.containsMatchIn(url)
+    const val PL_MAX = 200
+
+    fun playlist(c: Context, url: String): Playlist? {
+        init(c)
+        val r = YoutubeDLRequest(url).apply {
+            addOption("--flat-playlist"); addOption("--yes-playlist"); addOption("-J"); addOption("--no-warnings")
+            addOption("--playlist-end", PL_MAX.toString())
+        }
+        val out = try { YoutubeDL.getInstance().execute(r).out } catch (e: Exception) { Log.e("OwoTik", "playlist", e); return null }
+        val d = try { JSONObject(out.lineSequence().first { it.trimStart().startsWith("{") }) } catch (e: Exception) { return null }
+        if (d.optString("_type") != "playlist") return null
+        val a = d.optJSONArray("entries") ?: return null
+        val items = (0 until a.length()).mapNotNull { i ->
+            val e = a.optJSONObject(i) ?: return@mapNotNull null
+            val id = e.optString("id")
+            val u = e.optString("url").takeIf { it.startsWith("http") } ?: e.optString("webpage_url").takeIf { it.startsWith("http") }
+                ?: if (e.optString("ie_key").equals("Youtube", true) && id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else null
+            u ?: return@mapNotNull null
+            val title = e.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: "Item ${i + 1}"
+            if (title == "[Private video]" || title == "[Deleted video]") return@mapNotNull null
+            val ex = e.optString("ie_key").lowercase()
+            PlItem(u, title.replace('\n', ' ').replace('\t', ' '), num(e, "duration")?.toInt() ?: 0,
+                if (ex.isNotBlank() && id.isNotBlank()) "$ex:$id" else urlKey(u))
+        }
+        if (items.size < 2) return null
+        return Playlist(d.optString("title").takeIf { it.isNotBlank() && it != "null" }?.replace('\t', ' ') ?: "Playlist", items)
+    }
+
+    /** queued playlist items remember their playlist's name until they're saved (the shelf groups them) */
+    private fun groups(c: Context) = c.getSharedPreferences("groups", Context.MODE_PRIVATE)
+    fun tagGroup(c: Context, url: String, name: String) = groups(c).edit().putString(url, name).apply()
+    fun takeGroup(c: Context, url: String): String = groups(c).getString(url, "").orEmpty().also { if (it.isNotEmpty()) groups(c).edit().remove(url).apply() }
 
     // ---------- DATA PREVIEW: ask yt-dlp what it WOULD download (nothing is downloaded) ----------
     data class Probe(val bytes: Long?, val dur: Int, val height: Int?, val key: String, val title: String, val thumb: String = "")
@@ -298,9 +354,16 @@ object Tik {
         addOption("--no-playlist"); addOption("--playlist-items", "1")
     }
 
+    /** "no limit": the best quality the site has */
+    const val BEST = 9999
+    /** the usual steps for Lower, highest first */
+    val STEPS = listOf(2160, 1440, 1080, 720, 480, 360)
+
     private fun videoFormat(r: YoutubeDLRequest, h: Int) = r.apply {
-        // among the allowed quality, prefer H.264 + AAC so it plays everywhere
-        addOption("-f", "bestvideo[height<=$h]+bestaudio/best"); addOption("-S", "res,vcodec:h264,acodec:m4a")
+        // highest resolution allowed first; at that size prefer H.264 + AAC so it plays everywhere.
+        // AV1 is skipped when anything else exists: many budget phones can't play it.
+        addOption("-f", "bestvideo[height<=$h][vcodec!^=av01]+bestaudio/bestvideo[height<=$h]+bestaudio/best[height<=$h]/best")
+        addOption("-S", "res,vcodec:h264,acodec:m4a")
     }
 
     fun probe(c: Context, kind: String, h: Int, url: String): Probe? {
@@ -490,9 +553,9 @@ object Tik {
         val f = queueFile(c); if (!f.exists()) return emptyList()
         f.readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }
     }
-    fun enqueue(c: Context, kind: String, url: String) = synchronized(lock) { queueFile(c).appendText("$kind\t$url\n") }
-    fun dequeue(c: Context, kind: String, url: String) = synchronized(lock) {
+    fun enqueue(c: Context, kind: String, url: String) { synchronized(lock) { queueFile(c).appendText("$kind\t$url\n") }; Widgets.refresh(c) }
+    fun dequeue(c: Context, kind: String, url: String) { synchronized(lock) {
         val rest = queue(c).toMutableList(); rest.remove(kind to url)
         queueFile(c).writeText(rest.joinToString("") { "${it.first}\t${it.second}\n" })
-    }
+    }; Widgets.refresh(c) }
 }
