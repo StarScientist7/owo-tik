@@ -63,6 +63,20 @@ object Tik {
     }
 
     /** Blocking. Fetches the newest yt-dlp straight from github.com; returns a message for the screen. */
+    /** yt-dlp runs (checks, downloads) share it; swapping in a new yt-dlp takes it alone.
+     *  A running yt-dlp re-reads its own file while it works, so a swap mid-run broke it ("bad local file header"). */
+    private val engineLock = java.util.concurrent.locks.ReentrantReadWriteLock()
+    private inline fun <T> usingEngine(f: () -> T): T { engineLock.readLock().lock(); try { return f() } finally { engineLock.readLock().unlock() } }
+    /** retries quietly until nothing is running (a queued lock would make new checks wait behind a long download) */
+    private inline fun <T> swappingEngine(f: () -> T): T {
+        val until = System.currentTimeMillis() + 30 * 60_000L
+        while (!engineLock.writeLock().tryLock()) {
+            if (System.currentTimeMillis() > until) throw java.io.IOException("TIK was busy downloading; it will update later")
+            Thread.sleep(1500)
+        }
+        try { return f() } finally { engineLock.writeLock().unlock() }
+    }
+
     fun update(c: Context): String {
         init(c)
         val app = c.applicationContext
@@ -70,7 +84,7 @@ object Tik {
         val have = YoutubeDL.getInstance().version(app)
         val tag = try { latestTag() } catch (e: Exception) {
             Log.w("OwoTik", "latest tag", e)
-            return try { YoutubeDL.getInstance().updateYoutubeDL(app); "yt-dlp is now ${version(app)}." }
+            return try { swappingEngine { YoutubeDL.getInstance().updateYoutubeDL(app) }; "yt-dlp is now ${version(app)}." }
                    catch (e2: Exception) { throw java.io.IOException(friendly(e)) }
         }
         if (tag == have) return "yt-dlp is already the newest ($tag)."
@@ -89,10 +103,12 @@ object Tik {
             val dir = File(app.noBackupFilesDir, "youtubedl-android/yt-dlp").apply { mkdirs() }
             val part = File(dir, "yt-dlp.new")
             tmp.copyTo(part, true)
-            if (!part.renameTo(File(dir, "yt-dlp"))) throw java.io.IOException("couldn't replace the old yt-dlp")
+            swappingEngine {   // waits for running checks/downloads to finish; new ones wait the few ms this takes
+                if (!part.renameTo(File(dir, "yt-dlp"))) throw java.io.IOException("couldn't replace the old yt-dlp")
             // the library's own settings file (youtubedl_common.SharedPrefsHelper): YoutubeDL.version() reads it
             app.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE).edit()
                 .putString("dlpVersion", tag).putString("dlpVersionName", "yt-dlp $tag").commit()
+            }
         } catch (e: Exception) { Log.w("OwoTik", "update", e); throw java.io.IOException(friendly(e)) }
         finally { tmp.delete() }
         return "yt-dlp updated to $tag."
@@ -161,7 +177,7 @@ object Tik {
     fun findLink(s: String?): String? = s?.let { LINK.find(it)?.value?.trimEnd('.', ',', ')', '"', '\'') }
 
     // ---------- sizes (1024-based, same as wifi-stats / fastfetch) ----------
-    fun fmtSize(b: Long) = if (b >= 1L shl 30) "%.2f GB".format(b / 1073741824.0) else "%.1f MB".format(b / 1048576.0)
+    fun fmtSize(b: Long) = if (b >= 1L shl 30) "%.2f GB".format(b / 1073741824.0) else if (b >= 1L shl 20) "%.1f MB".format(b / 1048576.0) else "%d KB".format((b / 1024).coerceAtLeast(1))
     fun fmtTime(s: Int) = "%d:%02d".format(s / 60, s % 60)
 
     // ---------- "you already downloaded this" ----------
@@ -311,7 +327,7 @@ object Tik {
             addOption("--flat-playlist"); addOption("--yes-playlist"); addOption("-J"); addOption("--no-warnings")
             addOption("--playlist-end", PL_MAX.toString())
         }
-        val out = try { YoutubeDL.getInstance().execute(r).out } catch (e: Exception) { Log.e("OwoTik", "playlist", e); return null }
+        val out = try { usingEngine { YoutubeDL.getInstance().execute(r).out } } catch (e: Exception) { Log.e("OwoTik", "playlist", e); return null }
         val d = try { JSONObject(out.lineSequence().first { it.trimStart().startsWith("{") }) } catch (e: Exception) { return null }
         if (d.optString("_type") != "playlist") return null
         val a = d.optJSONArray("entries") ?: return null
@@ -337,7 +353,40 @@ object Tik {
     fun takeGroup(c: Context, url: String): String = groups(c).getString(url, "").orEmpty().also { if (it.isNotEmpty()) groups(c).edit().remove(url).apply() }
 
     // ---------- DATA PREVIEW: ask yt-dlp what it WOULD download (nothing is downloaded) ----------
-    data class Probe(val bytes: Long?, val dur: Int, val height: Int?, val key: String, val title: String, val thumb: String = "")
+    data class Probe(val bytes: Long?, val dur: Int, val height: Int?, val key: String, val title: String, val thumb: String = "", val err: String = "")
+
+    /** why a link failed, in plain words: (code, text). Codes: photos, private, unsupported, gone, net, geo, other */
+    fun why(raw: String, url: String): Pair<String, String> {
+        val err = raw.lineSequence().lastOrNull { "ERROR:" in it }
+        val m = (err ?: raw).lowercase(); val ig = "instagram" in m || "instagram.com" in url
+        return when {
+            err == null && ("traceback" in m || "zipimport" in m || "importerror" in m) ->
+                "engine" to "TIK's downloader was mid-update. Tap again in a few seconds."
+            ig && "no video formats" in m -> "photos" to "This post is photos, not a video 📸 Tap Picture for the cover photo. (Instagram keeps the rest for logged-in eyes only.)"
+            "empty media response" in m || "login" in m || "cookies" in m || "private" in m || "sign in" in m ->
+                "private" to "This one is private or needs a login. TIK can only save public posts."
+            "unsupported url" in m || "[generic]" in m -> "unsupported" to "TIK couldn't find a video on this page. If it's a site you use, tell STAR below and it may get added."
+            "404" in m || "not found" in m || "unavailable" in m || "removed" in m || "does not exist" in m ->
+                "gone" to "This post is gone or unavailable. It may have been deleted."
+            "geo" in m || "your country" in m -> "geo" to "The site doesn't allow this in your country."
+            ("unable to download webpage" in m && "http error" !in m) || "timed out" in m || "network is unreachable" in m ||
+                "resolve" in m || "no address associated" in m || "connection refused" in m || "connection reset" in m ->
+                "net" to "Couldn't reach the site. Check your internet and try again."
+            else -> "other" to "The site didn't hand this one over. TIK is freshening its downloader; try again in a minute."
+        }
+    }
+
+    /** a file's size from the server itself, for sites that don't say (Instagram). Null for streams and on any doubt. */
+    private fun headSize(f: JSONObject): Double? = try {
+        val u = f.optString("url"); val proto = f.optString("protocol")
+        if (!u.startsWith("http") || "m3u8" in proto || "dash_frag" in proto || "ism" in proto) null else {
+            val k = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+            k.requestMethod = "HEAD"; k.connectTimeout = 8000; k.readTimeout = 8000; k.instanceFollowRedirects = true
+            f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { n -> k.setRequestProperty(n, h.optString(n)) } }
+            val len = k.getHeaderField("Content-Length")?.toLongOrNull(); k.disconnect()
+            len?.takeIf { it > 0 }?.toDouble()
+        }
+    } catch (_: Exception) { null }
 
     /** small preview picture (cover / video thumbnail), a few dozen KB */
     fun fetchBitmap(url: String): android.graphics.Bitmap? = try {
@@ -368,15 +417,16 @@ object Tik {
 
     fun probe(c: Context, kind: String, h: Int, url: String): Probe? {
         init(c)
-        val r = base(url).apply { addOption("--no-warnings"); addOption("-j") }
+        val r = base(url).apply { addOption("--no-warnings"); addOption("-j"); addOption("--socket-timeout", "20") }
         if (kind == "video") videoFormat(r, h) else r.addOption("-f", "bestaudio/best")
-        val out = try { YoutubeDL.getInstance().execute(r).out } catch (e: Exception) { Log.e("OwoTik", "probe", e); return null }
+        val out = try { usingEngine { YoutubeDL.getInstance().execute(r).out } } catch (e: Exception) {
+            Log.e("OwoTik", "probe", e); return Probe(null, 0, null, "", "", err = (e.message ?: e.javaClass.simpleName).take(600)) }
         val d = try { JSONObject(out.lineSequence().first { it.trimStart().startsWith("{") }) } catch (e: Exception) { return null }
         val dur = num(d, "duration") ?: 0.0
         val parts = d.optJSONArray("requested_formats")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: listOf(d)
         var tot = 0.0; var ok = true
         for (f in parts) {
-            val s = num(f, "filesize") ?: num(f, "filesize_approx") ?: num(f, "tbr")?.takeIf { dur > 0 }?.let { it * 125 * dur }
+            val s = num(f, "filesize") ?: num(f, "filesize_approx") ?: num(f, "tbr")?.takeIf { dur > 0 }?.let { it * 125 * dur } ?: headSize(f)
             if (s != null) tot += s else ok = false
         }
         val id = d.optString("id")
@@ -492,7 +542,7 @@ object Tik {
 
     private fun run(job: String, r: YoutubeDLRequest, progress: (Float, String) -> Unit) {
         val res = try {
-            YoutubeDL.getInstance().execute(r, job) { p, _, line -> progress(p, line) }
+            usingEngine { YoutubeDL.getInstance().execute(r, job) { p, _, line -> progress(p, line) } }
         } catch (e: YoutubeDL.CanceledException) { throw Failed("cancelled")
         } catch (e: Exception) { Log.e("OwoTik", "run", e); throw Failed(e.message?.lines()?.lastOrNull { it.contains("ERROR") } ?: e.message ?: "yt-dlp failed") }
         if (res.exitCode != 0) throw Failed(res.err.lines().lastOrNull { it.contains("ERROR") } ?: "yt-dlp exit ${res.exitCode}")

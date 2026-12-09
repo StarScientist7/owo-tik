@@ -7,13 +7,11 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.1"
+    const val FOR = "2.1.1"
     val ITEMS = listOf(
-        "Whole playlists" to "Paste a playlist link, tick what you want, or grab the lot.",
-        "Best quality by default" to "Downloads take the sharpest quality your link has.",
-        "Widgets" to "Paste-and-grab, your lab and your queue, right on the home screen.",
-        "Show it off" to "Hit 10, 100, 1000 saves and OWO makes you a card for your socials. Your gallery, but make it famous.",
-        "Send the app itself" to "The paper plane now sends the whole app, even with zero bars. Spam all your friends; OWO owes you a cookie (cookie not included). Your invite code rides along, and OWO tells you when a friend joins.")
+        "Photo posts" to "Instagram photo posts no longer fail: TIK says so and offers the picture instead.",
+        "Data before you tap" to "Instagram, Pinterest, Twitch and more now show the data a download will use.",
+        "Link didn't work?" to "TIK says why in plain words, and you can tell STAR in two taps. Every broken link you report is one less for your friends.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

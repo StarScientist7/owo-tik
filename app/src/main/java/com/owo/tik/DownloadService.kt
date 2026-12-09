@@ -66,8 +66,10 @@ class DownloadService : Service() {
             } catch (e: Exception) {
                 val why = e.message ?: "unknown error"
                 if (why == "cancelled") { done(this, "Cancelled", title); Bus.post("✖ cancelled - partial data was used") }
-                else { done(this, "❌ Download failed", "$why\nTIK is freshening its downloader by itself. Try again in a minute.")
-                       Bus.post("❌ FAILED: $why\n› TIK is freshening its downloader by itself; try again in a minute"); failed = true }
+                else { val (code, plain) = Tik.why(why, url)
+                       Bus.fail = Triple(url, code, why.take(600))
+                       done(this, "❌ Download failed", plain)
+                       Bus.post("❌ FAILED: $plain"); failed = true }
             } finally {
                 jobGroup -= job
                 if (pending.decrementAndGet() == 0) {
@@ -130,6 +132,8 @@ class DownloadService : Service() {
 /** Tiny in-process status line for the open screen. */
 object Bus {
     @Volatile var listener: ((String) -> Unit)? = null
+    /** the last failed download: link, reason code, raw error (for the "tell STAR" box) */
+    @Volatile var fail: Triple<String, String, String>? = null
     /** percent (-1 = starting), speed · ETA text, title */
     @Volatile var onProgress: ((Float, String, String) -> Unit)? = null
     @Volatile var last: String = ""

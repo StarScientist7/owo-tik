@@ -260,7 +260,7 @@ class MainActivity : Activity() {
         preview.addView(pData, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
         preview.addView(caps("data it will use").apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
         val acts = LinearLayout(this)
-        btnGo = btn("Download", Btn.RED) { go() }
+        btnGo = btn("Download", Btn.RED) { goAction?.invoke() ?: go() }
         btnLower = btn("Lower", Btn.OUTLINE) { lower() }
         acts.addView(btnGo, lin(0, WRAP, 1.4f).apply { rightMargin = dpi(6) })
         acts.addView(btnLower, lin(0, WRAP, 1f).apply { rightMargin = dpi(6) })
@@ -396,6 +396,7 @@ class MainActivity : Activity() {
                 s.startsWith("❌") -> { Sound.play("failed", 0.8f); owo.react("failed"); owoSay(OwoLines.failed(), force = true) }
             }
             say(s); endProgress(s); refreshShelf()
+            if (s.startsWith("❌")) Bus.fail?.let { (u, code, raw) -> owo.postDelayed({ failSheet(u, code, raw) }, 600) }
         }
         Bus.onProgress = { p, info, t -> progress(p, info, t) }
         Bus.engine = { s ->
@@ -500,6 +501,10 @@ class MainActivity : Activity() {
 
     private fun cancelChoice(msg: String) { kind = ""; preview.visibility = View.GONE; say(msg) }
 
+    /** replaces Download for one preview (a photo post offers "Get the picture") */
+    private var goAction: (() -> Unit)? = null
+    /** the failed link the "tell STAR" box was already offered for */
+    private var failOffered = ""
     private var plChecked = ""          // a link already looked at as a playlist ("Just this one" / not a playlist)
 
     private fun check(k: String, height: Int, lowering: Boolean = false) {
@@ -508,7 +513,7 @@ class MainActivity : Activity() {
         val u = currentLink() ?: return
         refreshNet()
         if (k != "picture" && !lowering && u != plChecked && Tik.looksLikePlaylist(u)) { checkPlaylist(k, height, u); return }
-        kind = k; h = height; url = u; title = ""; key = ""; previewThumb = null
+        kind = k; h = height; url = u; title = ""; key = ""; previewThumb = null; goAction = null
         preview.visibility = View.VISIBLE
         pArt.kind = k; pArt.bmp = null; pArt.spinning = true; pArt.progress = -2f; pArt.caption = ""
         if (k == "picture") pArt.undeveloped()
@@ -529,13 +534,14 @@ class MainActivity : Activity() {
                 val p = Tik.probe(this, k, height, u)
                 val bm = p?.thumb?.takeIf { it.isNotBlank() }?.let { Tik.fetchBitmap(it) }
                 runOnUiThread {
+                    if (p != null && p.err.isNotBlank()) { probeFailed(u, p.err); return@runOnUiThread }
                     title = p?.title ?: u; key = p?.key?.ifBlank { null } ?: Tik.urlKey(u); gotH = p?.height ?: 0
                     previewThumb = bm; pArt.bmp = bm
                     val info = if (p == null) "Couldn't check the size (a download may still work)" else buildString {
                         if (p.dur > 0) append("Length ${Tik.fmtTime(p.dur)}")
                         if (k == "video" && p.height != null) append("  ·  ${p.height}p" + if (height == Tik.BEST) " (the best it has)" else "")
                         if (k == "audio" && p.dur > 0) append("  ·  MP3 ≈ ${Tik.fmtSize(p.dur * 245000L / 8)} on disk")
-                    }
+                    }.trimStart(' ', '·')
                     show(p?.title ?: u, info, p?.bytes?.let { "≈ " + Tik.fmtSize(it) } ?: "unknown")
                 }
             }
@@ -638,8 +644,98 @@ class MainActivity : Activity() {
         }
     }
 
+    /** the site said no before any data was spent: say why in plain words; photo posts get a Picture button */
+    private fun probeFailed(u: String, raw: String) {
+        if (kind.isBlank() || url != u) return
+        val (code, plain) = Tik.why(raw, u)
+        pArt.spinning = false; pArt.progress = -2f
+        btnLower.visibility = View.GONE
+        if (code == "photos") {
+            pTitle.text = "Photos, not a video"; pInfo.text = plain; pData.text = "no video here"
+            goAction = { check("picture", 0) }; btnGo.text = "Get the picture"; btnGo.visibility = View.VISIBLE
+            owoSay("ooh, a photo post!", true)
+        } else {
+            pTitle.text = "That link didn't work"; pInfo.text = plain; pData.text = "no data used"
+            btnGo.visibility = View.GONE
+            Sound.play("failed", 0.8f); owo.react("failed")
+            failSheet(u, code, raw)
+        }
+    }
+
+    /** a link failed: let the person tell STAR what kind of link it was (the link itself only if they agree) */
+    private fun failSheet(u: String, code: String, raw: String) {
+        if (failOffered == u || isFinishing || code == "net" || code == "engine") return   // their own internet: nothing for STAR to fix
+        failOffered = u
+        val (dlg, box) = openSheet()
+        box.addView(hand("that link didn't work 😕", 26f, Pal.red))
+        box.addView(label(Tik.why(raw, u).second, 14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        box.addView(label("Tell STAR about it and it gets looked at. Everything below is optional.", 13.5f, Pal.muted).apply { setLineSpacing(0f, 1.2f) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(caps("What kind of link was it?"), lin(WRAP, WRAP).apply { topMargin = dpi(16) })
+        val kinds = listOf("Video", "Reel / short", "Photo post", "Story", "Music", "Live", "Other")
+        var picked = ""
+        val chips = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        val chipViews = mutableListOf<TextView>()
+        kinds.chunked(3).forEach { row ->
+            val r = android.widget.LinearLayout(this)
+            row.forEach { k ->
+                val t = label(k, 14f, Pal.ink).apply {
+                    gravity = Gravity.CENTER; setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
+                    background = shape(alpha(Pal.ink, 0.06f), dp(18f), dpi(1), alpha(Pal.ink, 0.16f))
+                }
+                t.setOnClickListener {
+                    picked = if (picked == k) "" else k
+                    chipViews.forEach { c -> val on = c.text == picked
+                        c.background = shape(if (on) Pal.red else alpha(Pal.ink, 0.06f), dp(18f), dpi(1), if (on) Pal.red else alpha(Pal.ink, 0.16f))
+                        c.setTextColor(if (on) Pal.onInk else Pal.ink) }
+                }
+                chipViews += t; r.addView(t, lin(WRAP, WRAP).apply { rightMargin = dpi(8) })
+            }
+            chips.addView(r, lin(WRAP, WRAP).apply { topMargin = dpi(8) })
+        }
+        box.addView(chips, lin(MATCH, WRAP))
+        fun field(h: String, lines: Int) = android.widget.EditText(this).apply {
+            hint = h; setHintTextColor(alpha(Pal.muted, 0.85f)); setTextColor(Pal.ink); textSize = 15f; typeface = Fonts.regular
+            background = shape(alpha(Pal.ink, 0.06f), dp(14f), dpi(1), alpha(Pal.ink, 0.14f))
+            setPadding(dpi(14), dpi(12), dpi(14), dpi(12)); gravity = Gravity.TOP or Gravity.START
+            if (lines == 1) isSingleLine = true else minLines = lines
+            filters = arrayOf(android.text.InputFilter.LengthFilter(if (lines == 1) 120 else 400))
+        }
+        val more = field("Anything else? (which app it came from, what you tapped…)", 2)
+        val reach = field("How can STAR reach you? (optional)", 1)
+        box.addView(more, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        box.addView(reach, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        val share = android.widget.CheckBox(this).apply {
+            isChecked = true; text = "Include the link, so STAR can try it"; setTextColor(Pal.ink); typeface = Fonts.regular; textSize = 14f
+            buttonTintList = android.content.res.ColorStateList.valueOf(Pal.red)
+        }
+        box.addView(share, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        val note = label("Anonymous, unless you add a way to reach you.", 12.5f, Pal.muted).apply { gravity = Gravity.CENTER }
+        var busy = false
+        box.addView(btn("Send to STAR", Btn.RED) {
+            if (busy) return@btn
+            busy = true; note.text = "Sending…"
+            val host = u.substringAfter("://").substringBefore('/').removePrefix("www.").take(60)
+            val err = if (share.isChecked) raw.replace(Regex("\\s+"), " ").take(300) else "(link kept private)"
+            val m = buildString {
+                append("🔗 Link failed · ${picked.ifBlank { "kind not said" }} · $host · reason: $code\n")
+                append(if (share.isChecked) u.take(300) else "(link kept private)").append('\n')
+                append("Error: ").append(err)
+                more.text.toString().trim().takeIf { it.isNotBlank() }?.let { append("\nThey said: ").append(it) }
+            }.take(1000)
+            Love.feedback(this, m, reach.text.toString()) { ok ->
+                busy = false; dlg.dismiss(); owo.react("saved")
+                owoSay(if (ok) "sent! STAR will take a look ♥" else "saved! it reaches STAR when you're online ♥", true)
+            }
+        }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        box.addView(note, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        box.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.show()
+    }
+
     private fun show(t: String, info: String, data: String) {
         if (kind.isBlank()) return
+        goAction = null
         pArt.spinning = false
         if (kind == "picture") pArt.caption = "ready?"
         pTitle.text = t; pInfo.text = info; pData.text = data
