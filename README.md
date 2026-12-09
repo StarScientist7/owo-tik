@@ -8,7 +8,7 @@ Built for people on phone hotspots and data bundles, where every MB counts.
   <img src="docs/screens/light.png" width="36%"> &nbsp; <img src="docs/screens/dark.png" width="36%">
 </p>
 
-Part of the **OWO** family, alongside [OWO Planner](https://github.com/StarScientist7/owo-planner), [OWO Volt](https://github.com/StarScientist7/owo-volt), [OWO Buzz](https://github.com/StarScientist7/owo-buzz), [OWO Sentinel](https://github.com/StarScientist7/owo-sentinel), and the desktop [OWO Match Centre](https://github.com/StarScientist7/DLS-match-centre).
+Part of the **OWO** family, alongside [OWO Planner](https://github.com/StarScientist7/owo-planner), [OWO Volt](https://github.com/StarScientist7/owo-volt), [OWO Buzz](https://github.com/StarScientist7/owo-buzz), [OWO Sentinel](https://github.com/StarScientist7/owo-sentinel), [OWO DROP](https://github.com/StarScientist7/owo-drop), and the desktop [OWO Match Centre](https://github.com/StarScientist7/DLS-match-centre).
 
 ## Why
 

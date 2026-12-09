@@ -1100,6 +1100,18 @@ class MainActivity : Activity() {
             }
         }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
         box.addView(note, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        box.addView(label("Prefer email? starscientist.contact@gmail.com", 12.5f, Pal.muted).apply {
+            gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(6)); paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener {
+                val mail = "starscientist.contact@gmail.com"
+                try { startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO,
+                    android.net.Uri.parse("mailto:$mail?subject=" + android.net.Uri.encode("OWO TIK feedback")))) }
+                catch (_: Exception) {
+                    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("email", mail))
+                    note.text = "No email app here, so the address is copied ✓"
+                }
+            }
+        }, lin(MATCH, WRAP).apply { topMargin = dpi(2) })
         box.addView(android.view.View(this).apply { setBackgroundColor(alpha(Pal.ink, 0.12f)) }, lin(MATCH, dpi(1)).apply { topMargin = dpi(20); bottomMargin = dpi(18) })
     }
 
