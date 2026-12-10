@@ -1223,6 +1223,7 @@ class MainActivity : Activity() {
 
     private fun replySheet(r: Love.Reply) {
         val (dlg, box) = openSheet()
+        dlg.setOnDismissListener { Love.replyRead(this, r.id) }      // counted as read only once it was on screen
         box.addView(hand("STAR replied ♥", 26f, Pal.red))
         if (r.quote.isNotBlank()) box.addView(label("You wrote: “${r.quote}”", 13.5f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) },
             lin(MATCH, WRAP).apply { topMargin = dpi(12) })

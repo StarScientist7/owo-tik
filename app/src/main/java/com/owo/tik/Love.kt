@@ -267,6 +267,15 @@ object Love {
     /** set by the screen while it's showing; a reply waits on the server until there's someone to show it to */
     @Volatile var onReply: ((Reply) -> Unit)? = null
     private var lastReplyCheck = 0L
+    /** replies on screen right now (not read yet): never shown twice at once */
+    private val showing = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** the person closed the reply sheet: only now does the reply count as read (a reply that
+     *  never made it onto the screen, e.g. the app closed first, comes back next time) */
+    fun replyRead(c: Context, id: String) {
+        showing.remove(id)
+        val p = prefs(c)
+        p.edit().putStringSet("repliesSeen", (p.getStringSet("repliesSeen", emptySet())!! + id).toSet()).apply()
+    }
     private fun checkReplies(c: Context) {
         val now = System.currentTimeMillis()
         if (onReply == null || now - lastReplyCheck < 60_000L) return
@@ -275,13 +284,14 @@ object Love {
         if (code != 200 || text.trim() == "null") return
         val j = JSONObject(text); val p = prefs(c)
         val seen = p.getStringSet("repliesSeen", emptySet())!!
-        for (k in j.keys().asSequence().filter { it !in seen }.sorted()) {
+        for (k in j.keys().asSequence().filter { it !in seen && it !in showing }.sorted()) {
             val o = j.optJSONObject(k) ?: continue
             val r = Reply(k, o.optString("m"), o.optString("q"))
+            showing.add(k)
             main.post {
-                val show = onReply ?: return@post
-                p.edit().putStringSet("repliesSeen", (p.getStringSet("repliesSeen", emptySet())!! + k).toSet()).apply()
-                show(r)
+                val show = onReply
+                if (show == null) { showing.remove(k); return@post }
+                try { show(r) } catch (_: Exception) { showing.remove(k) }
             }
         }
     }
