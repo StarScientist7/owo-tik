@@ -666,7 +666,7 @@ class MainActivity : Activity() {
 
     /** a link failed: let the person tell STAR what kind of link it was (the link itself only if they agree) */
     private fun failSheet(u: String, code: String, raw: String) {
-        if (failOffered == u || isFinishing || code == "net" || code == "engine") return   // their own internet: nothing for STAR to fix
+        if (failOffered == u || isFinishing || code == "net" || code == "engine" || code == "busy") return   // their own internet: nothing for STAR to fix
         failOffered = u
         val (dlg, box) = openSheet()
         box.addView(hand("that link didn't work 😕", 26f, Pal.red))

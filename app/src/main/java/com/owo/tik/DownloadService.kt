@@ -65,6 +65,7 @@ class DownloadService : Service() {
                 Bus.post("✅ SAVED → ${saved.joinToString("\n") { it.name }}")
             } catch (e: Exception) {
                 val why = e.message ?: "unknown error"
+                android.util.Log.w("OwoTik", "download failed ($kind): $why", e)
                 if (why == "cancelled") { done(this, "Cancelled", title); Bus.post("✖ cancelled - partial data was used") }
                 else { val (code, plain) = Tik.why(why, url)
                        Bus.fail = Triple(url, code, why.take(600))

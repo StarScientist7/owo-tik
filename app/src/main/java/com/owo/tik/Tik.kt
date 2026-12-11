@@ -368,6 +368,8 @@ object Tik {
             "unsupported url" in m || "[generic]" in m -> "unsupported" to "TIK couldn't find a video on this page. If it's a site you use, tell STAR below and it may get added."
             "404" in m || "not found" in m || "unavailable" in m || "removed" in m || "does not exist" in m ->
                 "gone" to "This post is gone or unavailable. It may have been deleted."
+            "429" in m || "too many requests" in m || "server said 503" in m ->
+                "busy" to "The site is busy and asked TIK to slow down. Try again in a minute."
             "geo" in m || "your country" in m -> "geo" to "The site doesn't allow this in your country."
             ("unable to download webpage" in m && "http error" !in m) || "timed out" in m || "network is unreachable" in m ||
                 "resolve" in m || "no address associated" in m || "connection refused" in m || "connection reset" in m ->
@@ -510,7 +512,7 @@ object Tik {
             when (kind) {
                 "video" -> run(job, videoFormat(base(url), h).apply {
                     addOption("--windows-filenames"); addOption("--merge-output-format", "mp4")
-                    addOption("-P", dir.absolutePath); addOption("-o", "%(uploader)s - %(title).80s.%(ext)s")
+                    addOption("-P", dir.absolutePath); addOption("-o", "%(uploader,channel&{} - |)s%(title).80s.%(ext)s")   // no uploader: just the title, never "NA - "
                 }, progress)
                 "audio" -> run(job, base(url).apply {
                     addOption("--windows-filenames"); addOption("-x"); addOption("--audio-format", "mp3")
@@ -520,7 +522,13 @@ object Tik {
                 }, progress)
                 "picture" -> {
                     val p = pictureCheck(url)
-                    if (p.url != null) fetch(p.url, p.ctype, dir, progress)
+                    val direct = p.url != null && try { fetch(p.url!!, p.ctype, dir, progress); true }
+                        catch (e: Failed) { if (e.message?.startsWith("server said") != true) throw e
+                            dir.listFiles()?.forEach { it.delete() }; false }   // site refused the plain fetch: let yt-dlp try
+                    if (direct) Unit
+                    else if (p.url != null) run(job, base(p.url!!).apply {
+                        addOption("--windows-filenames"); addOption("-P", dir.absolutePath); addOption("-o", "%(title).80s.%(ext)s")
+                    }, progress)
                     else run(job, base(url).apply {   // last resort: biggest cover/thumbnail picture
                         addOption("--windows-filenames"); addOption("--skip-download"); addOption("--write-thumbnail")
                         addOption("-P", dir.absolutePath); addOption("-o", "%(title).80s.%(ext)s")
@@ -551,10 +559,20 @@ object Tik {
     private fun fetch(url: String, ctype: String, dir: File, progress: (Float, String) -> Unit) {
         var name = URL(url).path.substringAfterLast('/').substringBefore(':').ifBlank { "picture" }
         if ('.' !in name) name += "." + ctype.removePrefix("image/").substringBefore(';').replace("jpeg", "jpg").ifBlank { "jpg" }
-        val k = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000; readTimeout = 60000; setRequestProperty("User-Agent", UA)
+        var k: HttpURLConnection
+        var tries = 0
+        while (true) {   // a busy site (429/503) asks us to wait: wait as long as it says (max 10 s), up to 3 tries
+            k = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000; readTimeout = 60000; setRequestProperty("User-Agent", UA)
+            }
+            val code = k.responseCode
+            if (code in 200..299) break
+            k.disconnect()
+            if ((code == 429 || code == 503) && ++tries < 3) {
+                Thread.sleep(((k.getHeaderField("Retry-After")?.toLongOrNull() ?: (3L * tries)).coerceIn(1, 10)) * 1000); continue
+            }
+            throw Failed("server said $code")
         }
-        if (k.responseCode !in 200..299) throw Failed("server said ${k.responseCode}")
         val total = k.contentLengthLong
         File(dir, name).outputStream().use { o -> k.inputStream.use { i ->
             val buf = ByteArray(64 * 1024); var got = 0L
@@ -567,6 +585,7 @@ object Tik {
     /** Copy into Movies / Music / Pictures "OWO TIK" so the gallery and music player see it. */
     /** "Pharrell Williams - Pharrell Williams - Happy" -> "Pharrell Williams - Happy" */
     fun tidyName(name: String): String {
+        if (name.startsWith("NA - ")) return name.removePrefix("NA - ")   // older yt-dlp naming with no uploader
         val i = name.indexOf(" - "); if (i <= 0) return name
         val who = name.substring(0, i).trim(); val rest = name.substring(i + 3)
         return if (rest.trimStart().startsWith(who, ignoreCase = true)) rest.trimStart() else name
