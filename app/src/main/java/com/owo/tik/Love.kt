@@ -218,6 +218,8 @@ object Love {
             System.currentTimeMillis() - c.packageManager.getPackageInfo(c.packageName, 0).firstInstallTime < 7 * 86_400_000L
     } catch (_: Exception) { false }
     fun askedInvite(c: Context) = prefs(c).edit().putBoolean("askedInvite", true).apply()
+    /** the "Got a friend's code?" row stays until this phone has thanked a friend, then it's gone for good */
+    fun canThankFriend(c: Context) = !prefs(c).getBoolean("invited", false)
 
     private var inviteCheck = 0L
     /** claim a code once, then refresh the friends count (at most every 10 minutes) */
@@ -232,9 +234,51 @@ object Love {
             val (k2, t2) = http("GET", "$DB/invites/codes/$code.json?auth=$token")     // taken: by us already, or by someone else
             if (k2 == 200 && t2.trim() == "\"$uid\"") { p.edit().putString("code", code).apply(); break }
         }
-        val (k, t) = http("GET", "$DB/invites/by/$uid.json?auth=$token&shallow=true")
-        if (k == 200) p.edit().putInt("brought", keys(t)).apply()
+        val (k, t) = http("GET", "$DB/invites/by/$uid.json?auth=$token")
+        if (k == 200) {
+            val j = try { JSONObject(t) } catch (_: Exception) { JSONObject() }
+            val old = j.keys().asSequence().count { (j.optJSONObject(it)?.optLong("t") ?: 0L) in 1 until FAIR_FROM }
+            p.edit().putInt("brought", j.length()).putInt("legacy", old).apply()
+        }
+        val me = dev(c)
+        if (me.isNotEmpty() && sayDev(c, me)) {          // friends counted per PHONE: survives reinstalls, adds up across all OWO apps
+            val (f1, t1) = http("GET", "$DB/invites/fair/$me.json?auth=$token&shallow=true")
+            val (f2, t2) = http("GET", "$DB/invites/fair/u$uid.json?auth=$token&shallow=true")   // thanked while this install had no tag yet
+            if (f1 == 200 && f2 == 200) p.edit().putInt("fair", keys(t1) + keys(t2)).apply()
+        }
     }
+
+    // ---- fair play: invites/dev/<uid> = this phone's tag (once), invites/thanked/<tag> = inviter (once per PHONE, ever),
+    //      invites/fair/<inviter tag>/<friend tag> = {p, t}: the friends keepsakes count. Reinstalling can't thank twice. ----
+    private const val FAIR_FROM = 1796936400000L     // 2026-12-11 00:00 EAT: friends from before fair play still count, once
+    /** this phone's OWO tag: Android gives every OWO app (one signing key) the same ID, kept through reinstalls.
+     *  Salted and hashed, so it is never the phone's real ID. */
+    @android.annotation.SuppressLint("HardwareIds")
+    fun dev(c: Context): String = try {
+        val id = android.provider.Settings.Secure.getString(c.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: ""
+        if (id.isBlank()) "" else java.security.MessageDigest.getInstance("SHA-256").digest("owo-fair#$id".toByteArray()).take(10).joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) { "" }
+    /** tell the server which phone this install is on (once per install); true when it knows */
+    private fun sayDev(c: Context, me: String): Boolean {
+        val p = prefs(c)
+        if (p.getString("devFor", null) == uid) return true
+        val ok = http("PUT", "$DB/invites/dev/$uid.json?auth=$token", "\"$me\"").first == 200 ||
+            http("GET", "$DB/invites/dev/$uid.json?auth=$token").second.trim() == "\"$me\""
+        if (ok) p.edit().putString("devFor", uid).apply()
+        return ok
+    }
+    /** friends who used this phone's code, fairly counted (keepsakes: 5 = silver pin, 20 = gold crown) */
+    fun friends(c: Context): Int = prefs(c).getInt("fair", 0) + prefs(c).getInt("legacy", 0)
+    /** the ladder in one line, for the Share sheet */
+    fun ladderLine(c: Context): String { val n = friends(c)
+        return when { n >= 20 -> "👑 Gold Crown holder · $n friends brought"; n >= 5 -> "Silver Pin holder · $n of 20 to the Gold Crown 👑"
+            else -> "$n of 5 friends to your Silver Pin" } }
+    /** a keepsake reached since this app last celebrated one: 5 or 20 (shown once per app), else 0 */
+    fun newKeepsake(c: Context): Int { val p = prefs(c); val n = friends(c); val tier = if (n >= 20) 20 else if (n >= 5) 5 else 0
+        return if (tier > p.getInt("keepShown", 0)) { p.edit().putInt("keepShown", tier).apply(); tier } else 0 }
+    fun keepsakeTitle(tier: Int) = if (tier >= 20) "Gold Crown unlocked!" else "Silver Pin unlocked!"
+    fun keepsakeLine(tier: Int, n: Int) = if (tier >= 20) "$n friends joined OWO because of you. The Gold Crown is yours, and only a handful of phones on Earth wear one. OWO bows. Slowly. With style."
+        else "$n friends joined OWO because of you! OWO pinned the Silver Pin on its jacket so everyone knows. ${(20 - n).coerceAtLeast(1)} more friends and it's crown time 👑"
 
     /** a friend's code typed on this phone: done(null) = thanked, else the reason to show */
     fun redeem(c0: Context, typed: String, done: (String?) -> Unit) {
@@ -250,10 +294,17 @@ object Love {
                     if (who.isBlank()) "Hmm, nobody has that code. Check it with your friend?"
                     else if (who == uid) "That's your own code. Nice try 😄"
                     else {
-                        val body = JSONObject().put("to/$uid", who)
-                            .put("by/$who/$uid", JSONObject().put("p", APP).put("t", JSONObject().put(".sv", "timestamp")))
-                        if (http("PATCH", "$DB/invites.json?auth=$token", body.toString()).first == 200) null
-                        else "This phone has already thanked a friend."
+                        val me = dev(c)
+                        val inv = if (me.isEmpty()) "" else http("GET", "$DB/invites/dev/$who.json?auth=$token").let { (k2, t2) -> if (k2 == 200) t2.trim().trim('"').takeIf { it != "null" } ?: "" else "" }
+                        if (me.isNotEmpty() && inv == me) "That's your own code. Nice try 😄"       // another OWO app on this same phone
+                        else if (me.isNotEmpty() && !sayDev(c, me)) "No internet right now. Try again in a bit."
+                        else {
+                            fun stamp() = JSONObject().put("p", APP).put("t", JSONObject().put(".sv", "timestamp"))
+                            val body = JSONObject().put("to/$uid", who).put("by/$who/$uid", stamp())
+                            if (me.isNotEmpty()) body.put("thanked/$me", who).put("fair/${inv.ifEmpty { "u$who" }}/$me", stamp())
+                            if (http("PATCH", "$DB/invites.json?auth=$token", body.toString()).first == 200) null
+                            else "This phone has already thanked a friend."
+                        }
                     }
                 }
             } catch (_: Exception) { "No internet right now. Try again in a bit." }

@@ -383,7 +383,9 @@ class MainActivity : Activity() {
         Updater.resume(this); Love.onReply = { replySheet(it) }; Love.resume(this)
         if (Crash.unseen(this)) owo.post { if (!isFinishing) crashSheet() }
         else { val nf = Love.newFriends(this)
-            if (nf > 0) owo.post { if (!isFinishing) cheerSheet() }
+            val ks = if (wasWelcomed) Love.newKeepsake(this) else 0     // never on top of the welcome tour
+            if (ks > 0) owo.post { if (!isFinishing) keepsakeSheet(ks) }
+            else if (nf > 0) owo.post { if (!isFinishing) cheerSheet() }
             else if (wasWelcomed && Love.shouldAskInvite(this)) owo.post { if (!isFinishing) inviteAskSheet() }
             else if (wasWelcomed && Brag.due(this) != null) Brag.due(this)?.let { m -> owo.post { if (!isFinishing) bragSheet(m) } }
             else if (wasWelcomed && !WhatsNew.shownNow && TipJar.due(this)) owo.post { if (!isFinishing) tipSheet() }
@@ -963,6 +965,7 @@ class MainActivity : Activity() {
         "The paper plane shares OWO TIK with a friend. The  i  holds app updates and Support & feedback. You can replay this tour from there too.", { listOf(shareView, aboutBtn) },
         extra = "Show me the About page" to { about(tour = true) })
 
+    private fun stKeep() = Stop("keepsakes", "Friends who type your invite code earn you keepsakes: 5 friends get you the Silver Pin, 20 get you the Gold Crown plus the gold Studio Pass. Your code and how close you are live under the paper plane.", { listOf(shareView) })
     private fun tourStops(): List<Stop> {
         var demo = false
         return listOf(
@@ -982,7 +985,7 @@ class MainActivity : Activity() {
             Stop("your shelf",
                 "Your downloads as reels, records and Polaroids. Tap one to open it. Delete it in your gallery and it tidies itself away.",
                 { listOf(shelfHead, shelf) }),
-            stLab())
+            stKeep(), stLab())
     }
 
     private fun tour() { scroll.smoothScrollTo(0, 0); Tour.run(this, scroll, tourStops()) }
@@ -999,7 +1002,8 @@ class MainActivity : Activity() {
     ).filter { !has(it.first) }.map { (_, id, text) -> Tip(id, text, link = "Get it free →" to site) }
 
     private fun tips() = promosAfter(listOfNotNull(
-        Tip("share", "You can skip copy-paste: in TikTok, YouTube, Instagram and more, tap Share → OWO TIK.", stShare()),
+        if (Love.friends(this) >= 20) null else Tip("keepsakes", "Bring 5 friends with your invite code and you get the Silver Pin. Bring 20 for the Gold Crown and the gold Studio Pass. Bragging rights included.", stKeep()),
+            Tip("share", "You can skip copy-paste: in TikTok, YouTube, Instagram and more, tap Share → OWO TIK.", stShare()),
         Tip("queue", "On mobile data? Queue links and TIK downloads them on free Wi-Fi, even while closed.", stQueue()),
         Tip("audio", "Audio saves an MP3 with the cover art built in, ready for your music app.", stPick()),
         if (labBox.visibility != View.VISIBLE) null else Tip("lab", "Tap \"your lab\" above your shelf to see how much you've saved and how much data the Wi-Fi queue kept off your bundle.",
@@ -1134,6 +1138,7 @@ class MainActivity : Activity() {
     private var wasWelcomed = false     // true from the second launch on: never ask for a code on top of the welcome
 
     private fun shareSheet() {
+        Tour.used(this, "keepsakes")
         val (dlg, box) = openSheet()
         box.addView(hand("Share OWO TIK", 26f, Pal.red))
         Love.myCode(this)?.let { code ->
@@ -1141,6 +1146,13 @@ class MainActivity : Activity() {
             box.addView(label(if (n > 0) "Your invite code: $code · you've brought $n friend${if (n == 1) "" else "s"} 🏆" else "Your invite code: $code. Friends type it once and you get the credit 🏆",
                 14f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
         }
+        box.addView(android.widget.LinearLayout(this).apply { gravity = Gravity.CENTER
+            for ((t, art, need) in listOf(Triple("Silver Pin", R.drawable.keepsake_pin, 5), Triple("Gold Crown", R.drawable.keepsake_crown, 20))) { val got = Love.friends(this@MainActivity) >= need
+                addView(android.widget.ImageView(this@MainActivity).apply { setImageResource(art); alpha = if (got) 1f else 0.35f; if (!got) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) }) }, android.widget.LinearLayout.LayoutParams(dpi(30), dpi(30)).apply { marginStart = dpi(8) })
+                addView(label(t, 14f, Pal.ink, Fonts.regular).apply { alpha = if (got) 1f else 0.35f; setPadding(dpi(6), 0, dpi(8), 0) }) }
+        }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        box.addView(label(Love.ladderLine(this), 13.5f, Pal.red, Fonts.regular).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
+        if (Love.canThankFriend(this)) box.addView(label("Got a friend's code? Type it here ›", 14.5f, Pal.red, Fonts.regular).apply { setPadding(0, dpi(12), 0, dpi(2)); setOnClickListener { dlg.dismiss(); inviteAskSheet() } }, lin(MATCH, WRAP))
         box.addView(btn("Send the app itself", Btn.RED) { dlg.dismiss(); if (!ShareApp.sendApk(this)) ShareApp.send(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
         box.addView(label(ShareApp.offlineLine(this), 14f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
         box.addView(label("Send a link instead", 15f, Pal.ink, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(16), 0, dpi(6)); setOnClickListener { dlg.dismiss(); ShareApp.send(this@MainActivity) } }, lin(MATCH, WRAP))
@@ -1206,6 +1218,20 @@ class MainActivity : Activity() {
             16f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
         box.addView(btn("Send it to one more", Btn.RED) { dlg.dismiss(); shareSheet() }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
         box.addView(label("Nice", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.show()
+    }
+
+    /** a keepsake reached (5 friends = Silver Pin, 20 = Gold Crown): shown once, a proper moment */
+    private fun keepsakeSheet(tier: Int) {
+        val n = Love.friends(this)
+        val (dlg, box) = openSheet()
+        if (tier >= 20 && !Perk.on) dlg.setOnDismissListener { if (!isFinishing) recreate() }   // Studio Pass: put the gold look on
+        box.addView(android.widget.ImageView(this).apply { setImageResource(if (tier >= 20) R.drawable.keepsake_crown else R.drawable.keepsake_pin); scaleX = .5f; scaleY = .5f; alpha = 0f; animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(150).setDuration(650).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start() }, lin(dpi(150), dpi(150)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        box.addView(hand(Love.keepsakeTitle(tier), 26f, Pal.red))
+        box.addView(label(Love.keepsakeLine(tier, n) + (if (tier >= 20) "\n\nStudio Pass unlocked: gold records, gold film, golden headphones and a shinier save sound. Fancy." else ""),
+            16f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        box.addView(btn("Show it off", Btn.RED) { dlg.dismiss(); if (!Brag.shareKeepsake(this, tier)) shareSheet() }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
+        box.addView(label("Wear it proudly", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
         dlg.show()
     }
 

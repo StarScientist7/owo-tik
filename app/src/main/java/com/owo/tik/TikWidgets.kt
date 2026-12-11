@@ -26,7 +26,7 @@ class GrabWidget : OwoWidget() {
 /** a band of the lab's colours (red, gold, blue) from the edge [y0] fading out by [y1], inside the card's corners */
 private fun Canvas.glow(w: Float, h: Float, y0: Float, y1: Float) {
     if (kotlin.math.abs(y1 - y0) < 12f) return
-    val across = android.graphics.LinearGradient(0f, 0f, w, 0f, intArrayOf(Pal.red, Pal.gold, Pal.blue), null, android.graphics.Shader.TileMode.CLAMP)
+    val across = android.graphics.LinearGradient(0f, 0f, w, 0f, (if (Perk.on) intArrayOf(0xFFB8860B.toInt(), 0xFFFFE08A.toInt(), 0xFFB8860B.toInt()) else intArrayOf(Pal.red, Pal.gold, Pal.blue)), null, android.graphics.Shader.TileMode.CLAMP)
     val fade = android.graphics.LinearGradient(0f, y0, 0f, y1, intArrayOf(0x66000000, 0x00000000), null, android.graphics.Shader.TileMode.CLAMP)
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = android.graphics.ComposeShader(across, fade, android.graphics.PorterDuff.Mode.DST_IN) }
     save()

@@ -20,7 +20,7 @@ object Sound {
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
         for ((k, r) in listOf("paste" to R.raw.paste, "saved" to R.raw.saved, "shutter" to R.raw.shutter,
-                "failed" to R.raw.failed, "queued" to R.raw.queued, "fresh" to R.raw.fresh))
+                "failed" to R.raw.failed, "queued" to R.raw.queued, "fresh" to R.raw.fresh, "saved_gold" to R.raw.saved_gold))
             ids[k] = pool!!.load(app, r, 1)
     }
 
@@ -30,6 +30,6 @@ object Sound {
 
     fun play(name: String, vol: Float = 1f) {
         if (pool == null || !on || am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
-        ids[name]?.let { pool?.play(it, vol, vol, 1, 0, 1f) }
+        ids[if (name == "saved" && Perk.on) "saved_gold" else name]?.let { pool?.play(it, vol, vol, 1, 0, 1f) }
     }
 }

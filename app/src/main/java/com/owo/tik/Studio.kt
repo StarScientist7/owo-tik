@@ -41,8 +41,13 @@ object Pal {
             line = c(0xFFE3DFD7); red = c(0xFFFF4A2B); green = c(0xFF2E9E5B); vinyl = c(0xFF161616); holes = c(0xFFE9E6DF)
             gold = c(0xFFC98A0E); blue = c(0xFF1C8AC4); disc = c(0xFF0B0B0B)
         }
+        Perk.on = Love.friends(ctx) >= 20
+        if (Perk.on) { disc = c(if (dark) 0xFFE2B54A else 0xFFC9962A); vinyl = c(0xFF2B1F08); holes = c(0xFFC9A24A) }   // Studio Pass: gold record, gold film
     }
 }
+
+/** Studio Pass: TIK's perk for the Gold Crown (20 friends): gold record and film, golden headphones, a shinier save sound, gold widget glow */
+object Perk { var on = false }
 
 object Fonts {
     lateinit var regular: Typeface; lateinit var medium: Typeface; lateinit var bold: Typeface; lateinit var hand: Typeface

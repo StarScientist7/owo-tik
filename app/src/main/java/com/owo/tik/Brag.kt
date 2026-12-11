@@ -85,4 +85,32 @@ object Brag {
         TipJar.happy(a, strong = true)
         a.startActivity(Intent.createChooser(i, "Share it").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); true
     } catch (_: Exception) { false }
+
+    /** keepsake brag card: Silver Pin (5 friends) or Gold Crown (20), the invite code is the way in for whoever sees it */
+    fun keepsakeCard(ctx: Context, tier: Int): Bitmap {
+        Fonts.load(ctx); val b = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        c.drawColor(BG)
+        val crown = tier >= 20; val m = 90f; val w = (S - 2 * m).toInt()
+        text(c, "OWO TIK · KEEPSAKE", m, 70f, 32f, MUTED, Fonts.regular, w, letter = 0.25f)
+        ctx.getDrawable(if (crown) R.drawable.keepsake_crown else R.drawable.keepsake_pin)?.apply { setBounds(300, 130, 780, 610); draw(c) }
+        text(c, if (crown) "Gold Crown" else "Silver Pin", m, 615f, 100f, RED, Fonts.bold, w, maxLines = 1, spacing = 1f)
+        text(c, "${maxOf(Love.friends(ctx), tier)} friends joined OWO with my code", m, 745f, 42f, INK, Fonts.regular, w)
+        text(c, if (crown) "OWO royalty. Bow politely." else "Only the well-connected wear this.", m, 810f, 48f, GOLD, Fonts.hand, w, maxLines = 2)
+        text(c, Love.myCode(ctx)?.let { "Get OWO free · use my code $it" } ?: "Get OWO free", m, S - 175f, 40f, INK, Fonts.bold, w)
+        text(c, "starscientist7.github.io/owo", m, S - 112f, 30f, MUTED, Fonts.regular, w)
+        return b
+    }
+    fun shareKeepsake(a: Activity, tier: Int): Boolean = try {
+        val dir = File(a.cacheDir, "card").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val f = File(dir, "OWO-TIK-keepsake.png"); f.outputStream().use { keepsakeCard(a, tier).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val uri = android.net.Uri.parse("content://${a.packageName}.apkshare/${f.name}")
+        val what = if (tier >= 20) "the Gold Crown 👑" else "the Silver Pin 🥈"
+        val code = Love.myCode(a)?.let { " Use my code $it when OWO asks." } ?: ""
+        val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TEXT, "I earned $what in OWO TIK: ${maxOf(Love.friends(a), tier)} friends joined with my code. Free, no ads: https://starscientist7.github.io/owo/#tik$code")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = android.content.ClipData.newRawUri(f.name, uri)
+        TipJar.happy(a, strong = true)
+        a.startActivity(Intent.createChooser(i, "Show it off").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); true
+    } catch (_: Exception) { false }
 }

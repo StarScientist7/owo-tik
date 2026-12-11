@@ -20,7 +20,7 @@ object ShareApp {
     }
 
     /** "my invite code" line for share messages (empty until this phone has claimed one) */
-    private fun codeLine(c: Context) = Love.myCode(c)?.let { "\nMy invite code: $it (OWO asks for it once)" } ?: ""
+    private fun codeLine(c: Context) = Love.myCode(c)?.let { "\nMy invite code: $it (type it in OWO, under Share)" } ?: ""
 
     /** countries where mobile data is a real cost: the bundle joke only lands there */
     private val COSTLY = setOf("UG","KE","TZ","RW","BI","SS","ET","SO","DJ","ER","SD","CD","CG","CM","CF","TD","GA","GQ","NG","GH","CI","SN","ML","BF","NE",

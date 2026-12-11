@@ -462,9 +462,9 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
 
         // headphones
         p.style = Paint.Style.STROKE; p.strokeWidth = d(2.2f); p.strokeCap = Paint.Cap.ROUND
-        p.color = if (Pal.dark) 0xFF6B665F.toInt() else 0xFF2B2B2B.toInt()
+        p.color = if (Perk.on) 0xFFB8860B.toInt() else if (Pal.dark) 0xFF6B665F.toInt() else 0xFF2B2B2B.toInt()
         rr.set(cx - r * 1.12f, cy - r * 1.22f, cx + r * 1.12f, cy + r * 0.9f); c.drawArc(rr, 200f, 140f, false, p)
-        p.style = Paint.Style.FILL; p.color = Pal.red
+        p.style = Paint.Style.FILL; p.color = if (Perk.on) 0xFFF2C14E.toInt() else Pal.red   // Studio Pass: golden headphones
         for (side in listOf(-1f, 1f)) {
             val hx = cx + side * r * 1.02f
             rr.set(hx - d(3.6f), cy - r * 0.38f, hx + d(3.6f), cy + r * 0.28f); c.drawRoundRect(rr, d(3f), d(3f), p)

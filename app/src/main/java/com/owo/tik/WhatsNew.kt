@@ -7,9 +7,12 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.1.3"
+    const val FOR = "2.2"
     val ITEMS = listOf(
-        "Replies from STAR" to "Write to STAR from Support & feedback and the reply now waits for you until you tap Thanks, like a download in the queue.")
+        "Friend keepsakes" to "Bring 5 friends to OWO for a Silver Pin, 20 for a Gold Crown. Each phone counts once, so your cousin's three tablets count as one.",
+        "Gold Crown perk" to "Your film and record turn gold, OWO wears golden headphones and saving sounds a little shinier. Widgets glow gold too.",
+        "Show it off" to "Every keepsake comes with a card to share, with your code on it.",
+        "Got a friend's code?" to "Type it in under Share and your friend gets the credit.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")
