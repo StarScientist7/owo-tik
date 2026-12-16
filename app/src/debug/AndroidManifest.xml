@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- test copies only -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:networkSecurityConfig="@xml/net_debug">
         <receiver android:name="com.owo.tik.WidgetPreview" android:exported="true" />
     </application>
 </manifest>

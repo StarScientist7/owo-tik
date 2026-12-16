@@ -161,7 +161,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     box.addView(View(this), lin(1, dpi(14)))
     val details = ArrayList<View>()
     val all = listOf("PART OF" to "The OWO apps") + rows +
-        listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)", "SOURCE" to "github.com/$repo")
+        listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)")   // no SOURCE row: the code is private now
     for ((k, v) in all) {
         box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
         val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11)) }
@@ -170,7 +170,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
         if (k == "SOURCE") r.setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo"))) }
         box.addView(r, lin(MATCH, WRAP)); details += r
     }
-    stops += Stop("the details", "What this app is part of, the fonts it uses, and its source code: tap SOURCE to see every line on GitHub.", { details })
+    stops += Stop("the details", "What this app is part of and the fonts it uses.", { details })
     if (sound) {   // SOUNDS on/off row
         box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
         val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11)) }
@@ -183,6 +183,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     }
     onSupport?.let { f -> btn("Support & feedback ♥", Btn.RED) { dlg.dismiss(); f() }.let { b -> box.addView(b, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
         stops += Stop("support & feedback", "Tell OWO what you think (an idea, a bug, a kind word), straight to the person who makes it. And if OWO helps you, a small tip is welcome. Totally optional.", { listOf(b) }) } }
+    box.addView(Love.shareRow(this, { t, s, c -> label(t, s, c) }, Pal.ink, Pal.muted, Pal.red, Pal.line))
     // the little tools: one row of drawn tiles instead of a stack of buttons (room for more later, same height)
     val tools = LinearLayout(this)
     val doodles = mutableListOf<Doodle>()

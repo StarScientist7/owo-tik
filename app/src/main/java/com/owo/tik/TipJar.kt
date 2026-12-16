@@ -39,7 +39,7 @@ object TipJar {
         listOf(t?.networkCountryIso, t?.simCountryIso, Locale.getDefault().country).firstOrNull { !it.isNullOrBlank() }
     } catch (_: Exception) { null }?.uppercase() ?: ""
 
-    fun canTip(c: Context) = WORLDWIDE || country(c) == "UG"
+    fun canTip(c: Context) = WORLDWIDE
 
     /** region-fit line: data-bundle jokes only where data is costly */
     fun line(c: Context): String = when {

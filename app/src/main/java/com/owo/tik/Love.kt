@@ -114,7 +114,32 @@ object Love {
     }
     private fun unsent(d: JSONObject) = d.optInt("o") != d.optInt("so", -1) || d.optInt("s") != d.optInt("ss", -1) || d.optInt("u") != d.optInt("su", 0)
 
+    // ---- "Share anonymous counts" (i menu). Off = no daily counts, no "open now" dot, no crash notes, no invite codes.
+    //      Feedback the person writes, and STAR's replies to it, still work. ----
+    fun sharing(c: Context) = prefs(c).getBoolean("share", true)
+    fun setSharing(c0: Context, on: Boolean) {
+        val c = c0.applicationContext
+        prefs(c).edit().putBoolean("share", on).apply()
+        if (!on) thread { try { if (ready(c) && auth(c)) http("DELETE", node("live/$uid")) } catch (_: Exception) { } }
+    }
+    /** the switch row for the i menu, drawn with the app's own [mk] text style and colours */
+    fun shareRow(c: Context, mk: (CharSequence, Float, Int) -> android.widget.TextView, ink: Int, dim: Int, accent: Int, track: Int): android.view.View {
+        val dp = c.resources.displayMetrics.density
+        val col = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt()) }
+        val row = android.widget.LinearLayout(c).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        row.addView(mk("Share anonymous counts", 13.5f, ink), android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(android.widget.Switch(c).apply {
+            isChecked = sharing(c); contentDescription = "Share anonymous counts"
+            thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, 0xFFF2F2F2.toInt()))
+            trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent and 0x66FFFFFF, track))
+            setOnCheckedChangeListener { _, on -> setSharing(c, on) } }, android.widget.LinearLayout.LayoutParams(-2, -2))
+        col.addView(row)
+        col.addView(mk("Helps STAR see which apps people use. No names, no files, no messages.", 11.5f, dim))
+        return col
+    }
+
     private fun bump(c: Context, what: String) {
+        if (!sharing(c)) return
         try {
             val d = day()
             days(c) { j -> (j.optJSONObject(d) ?: JSONObject().also { j.put(d, it) }).let { it.put(what, it.optInt(what) + 1) } }
@@ -125,7 +150,7 @@ object Love {
     /** time on screen: counted from resume to pause, at most 3 h per visit (a phone left on with the app open) */
     private var openedAt = 0L
     private fun addTime(c: Context, secs: Int) {
-        if (secs <= 0) return
+        if (secs <= 0 || !sharing(c)) return
         try {
             val d = day()
             days(c) { j -> (j.optJSONObject(d) ?: JSONObject().also { j.put(d, it) }).let { it.put("u", (it.optInt("u") + secs).coerceAtMost(86_400)) } }
@@ -186,6 +211,7 @@ object Love {
 
     private fun beat(c: Context) {
         if (!ready(c) || !auth(c)) return
+        if (!sharing(c)) { if (pendingFeedback(c) > 0) sendFeedback(c); checkReplies(c); return }   // counts off: only the person's own messages
         join(c)
         val (code, text) = http("PUT", node("live/$uid"), NOW)
         if (code == 200) text.trim().toLongOrNull()?.let { skew = it - System.currentTimeMillis() }
@@ -214,12 +240,12 @@ object Love {
     /** ask a new install (first week, never asked, not already thanked) for a friend's code */
     fun shouldAskInvite(c: Context): Boolean = try {
         val p = prefs(c)
-        !p.getBoolean("askedInvite", false) && !p.getBoolean("invited", false) &&
+        !p.getBoolean("askedInvite", false) && !p.getBoolean("thankedHere", false) &&
             System.currentTimeMillis() - c.packageManager.getPackageInfo(c.packageName, 0).firstInstallTime < 7 * 86_400_000L
     } catch (_: Exception) { false }
     fun askedInvite(c: Context) = prefs(c).edit().putBoolean("askedInvite", true).apply()
-    /** the "Got a friend's code?" row stays until this phone has thanked a friend, then it's gone for good */
-    fun canThankFriend(c: Context) = !prefs(c).getBoolean("invited", false)
+    /** the "Got a friend's code?" row stays until this app on this phone has thanked a friend (each OWO app thanks once) */
+    fun canThankFriend(c: Context) = !prefs(c).getBoolean("thankedHere", false)
 
     private var inviteCheck = 0L
     /** claim a code once, then refresh the friends count (at most every 10 minutes) */
@@ -234,6 +260,10 @@ object Love {
             val (k2, t2) = http("GET", "$DB/invites/codes/$code.json?auth=$token")     // taken: by us already, or by someone else
             if (k2 == 200 && t2.trim() == "\"$uid\"") { p.edit().putString("code", code).apply(); break }
         }
+        if (!p.getBoolean("toChecked", false)) {            // this install thanked someone before per-app thanks? then its row stays hidden
+            val (k0, t0) = http("GET", "$DB/invites/to/$uid.json?auth=$token")
+            if (k0 == 200) p.edit().putBoolean("toChecked", true).apply { if (t0.trim() != "null") putBoolean("thankedHere", true) }.apply()
+        }
         val (k, t) = http("GET", "$DB/invites/by/$uid.json?auth=$token")
         if (k == 200) {
             val j = try { JSONObject(t) } catch (_: Exception) { JSONObject() }
@@ -241,10 +271,16 @@ object Love {
             p.edit().putInt("brought", j.length()).putInt("legacy", old).apply()
         }
         val me = dev(c)
-        if (me.isNotEmpty() && sayDev(c, me)) {          // friends counted per PHONE: survives reinstalls, adds up across all OWO apps
-            val (f1, t1) = http("GET", "$DB/invites/fair/$me.json?auth=$token&shallow=true")
-            val (f2, t2) = http("GET", "$DB/invites/fair/u$uid.json?auth=$token&shallow=true")   // thanked while this install had no tag yet
-            if (f1 == 200 && f2 == 200) p.edit().putInt("fair", keys(t1) + keys(t2)).apply()
+        if (me.isNotEmpty() && sayDev(c, me)) {          // friends counted per PHONE in THIS app: survives reinstalls; every OWO app has its own ladder
+            val got = HashSet<String>()                     // friend phones; a friend counts once per app
+            var ok = true
+            for (k in listOf(me, "u$uid")) {                // "u…" = thanked while this install had no tag yet
+                val (f1, t1) = http("GET", "$DB/invites/fairapp/$APP/$k.json?auth=$token&shallow=true")
+                if (f1 == 200) got += keyList(t1) else ok = false
+                val (f2, t2) = http("GET", "$DB/invites/fair/$k.json?auth=$token")      // older thank-yous, kept by the app they were made in
+                if (f2 == 200) (try { JSONObject(t2) } catch (_: Exception) { JSONObject() }).let { j -> j.keys().forEach { d -> if (j.optJSONObject(d)?.optString("p") == APP) got += d } } else ok = false
+            }
+            if (ok) p.edit().putInt("fair", got.size).apply()
         }
     }
 
@@ -267,7 +303,8 @@ object Love {
         if (ok) p.edit().putString("devFor", uid).apply()
         return ok
     }
-    /** friends who used this phone's code, fairly counted (keepsakes: 5 = silver pin, 20 = gold crown) */
+    private fun keyList(t: String): List<String> = try { JSONObject(t).keys().asSequence().toList() } catch (_: Exception) { emptyList() }
+    /** friends who used this phone's code IN THIS APP, fairly counted (keepsakes: 5 = silver pin, 20 = gold crown; each OWO app has its own ladder) */
     fun friends(c: Context): Int = prefs(c).getInt("fair", 0) + prefs(c).getInt("legacy", 0)
     /** the ladder in one line, for the Share sheet */
     fun ladderLine(c: Context): String { val n = friends(c)
@@ -293,22 +330,25 @@ object Love {
                     val who = if (k == 200 && t.trim() != "null") t.trim().trim('"') else ""
                     if (who.isBlank()) "Hmm, nobody has that code. Check it with your friend?"
                     else if (who == uid) "That's your own code. Nice try 😄"
+                    else if (http("GET", "$DB/apps/$APP/users/$who.json?auth=$token").second.trim().let { it == "null" || it.isEmpty() })
+                        "That code belongs to another OWO app. Ask your friend for their ${APP.removePrefix("owo-").uppercase()} code, or use this one in the app it came from."
                     else {
                         val me = dev(c)
                         val inv = if (me.isEmpty()) "" else http("GET", "$DB/invites/dev/$who.json?auth=$token").let { (k2, t2) -> if (k2 == 200) t2.trim().trim('"').takeIf { it != "null" } ?: "" else "" }
-                        if (me.isNotEmpty() && inv == me) "That's your own code. Nice try 😄"       // another OWO app on this same phone
+                        if (me.isNotEmpty() && inv == me) "That's your own code. Nice try 😄"       // the same phone, in this app
                         else if (me.isNotEmpty() && !sayDev(c, me)) "No internet right now. Try again in a bit."
                         else {
                             fun stamp() = JSONObject().put("p", APP).put("t", JSONObject().put(".sv", "timestamp"))
                             val body = JSONObject().put("to/$uid", who).put("by/$who/$uid", stamp())
-                            if (me.isNotEmpty()) body.put("thanked/$me", who).put("fair/${inv.ifEmpty { "u$who" }}/$me", stamp())
+                            // one thank-you per phone in EACH app, and it climbs the friend's ladder in THIS app only
+                            if (me.isNotEmpty()) body.put("thanks/$me/$APP", who).put("fairapp/$APP/${inv.ifEmpty { "u$who" }}/$me", JSONObject().put("t", JSONObject().put(".sv", "timestamp")))
                             if (http("PATCH", "$DB/invites.json?auth=$token", body.toString()).first == 200) null
-                            else "This phone has already thanked a friend."
+                            else "You've already thanked a friend in this app."
                         }
                     }
                 }
             } catch (_: Exception) { "No internet right now. Try again in a bit." }
-            if (r == null || r.startsWith("This phone has already")) prefs(c).edit().putBoolean("invited", true).apply()
+            if (r == null || r.startsWith("You've already thanked")) prefs(c).edit().putBoolean("thankedHere", true).putBoolean("invited", true).apply()
             main.post { done(r) }
         }
     }
@@ -406,10 +446,27 @@ object Love {
         } catch (_: Exception) { }
     }
 
+    // ---- ADD A SITE tally: apps/owo-tik/sites/<site with , for .>/<uid> = time. The site name only, never the link.
+    private fun wants(c: Context) = prefs(c).getStringSet("wantSites", emptySet())!!
+    fun wantSite(c0: Context, site: String) {
+        val c = c0.applicationContext
+        prefs(c).edit().putStringSet("wantSites", wants(c) + site).apply()
+        schedule(c)
+    }
+    private fun sendWants(c: Context) {
+        for (site in wants(c)) {
+            val key = site.lowercase().replace('.', ',')
+            val ok = !Regex("^[a-z0-9-]+(,[a-z0-9-]+)+$").matches(key) || key.length > 80 ||   // not a site name: drop it
+                http("PUT", node("sites/$key/$uid"), NOW).first.let { it == 200 || it == 401 || it == 403 }   // 401/403 = this phone already counted
+            if (ok) prefs(c).edit().putStringSet("wantSites", wants(c) - site).apply()
+        }
+    }
+
     /** LoveJob's work: returns true when something is still unsent (Android retries later) */
     fun backgroundSend(c: Context): Boolean = try {
-        if (ready(c) && auth(c)) { join(c); sendDays(c); if (pendingFeedback(c) > 0) sendFeedback(c); if (Crash.pending(c) > 0) sendCrashes(c) }
-        anyUnsent(c) || pendingFeedback(c) > 0 || Crash.pending(c) > 0
+        val on = sharing(c)
+        if (ready(c) && auth(c)) { if (on) { join(c); sendDays(c) }; if (pendingFeedback(c) > 0) sendFeedback(c); if (on && Crash.pending(c) > 0) sendCrashes(c); if (wants(c).isNotEmpty()) sendWants(c) }   // site requests the person asked for go either way
+        (on && anyUnsent(c)) || pendingFeedback(c) > 0 || (on && Crash.pending(c) > 0) || wants(c).isNotEmpty()
     } catch (_: Exception) { true }
 
     /** fetch both numbers (background); done() on the main thread */

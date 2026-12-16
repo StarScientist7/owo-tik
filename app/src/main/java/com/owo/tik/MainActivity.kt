@@ -380,6 +380,7 @@ class MainActivity : Activity() {
         owoTest(intent)
         lastTouch = System.currentTimeMillis(); factsToday = 0; owo.removeCallbacks(idle); owo.postDelayed(idle, 5_000)
         super.onResume()
+        if (BubbleService.wanted(this)) BubbleCmd.start(this)
         Updater.resume(this); Love.onReply = { replySheet(it) }; Love.resume(this)
         if (Crash.unseen(this)) owo.post { if (!isFinishing) crashSheet() }
         else { val nf = Love.newFriends(this)
@@ -533,8 +534,20 @@ class MainActivity : Activity() {
                         p.bytes?.let { "≈ " + Tik.fmtSize(it) } ?: if (p.url == null) "small" else "unknown")
                 }
             } else {
+                val probed = java.util.concurrent.atomic.AtomicBoolean(false)
+                thread {       // a first look in a second or two: title + thumbnail while the full check runs
+                    val q = Tik.quickLook(u) ?: return@thread
+                    val qb = q.second?.let { Tik.fetchBitmap(it) }
+                    runOnUiThread {
+                        if (probed.get() || url != u || kind != k) return@runOnUiThread
+                        q.first?.let { pTitle.text = it }
+                        if (qb != null) { pArt.bmp = qb; previewThumb = qb }
+                        pInfo.text = "checking size and quality…"
+                    }
+                }
                 val p = Tik.probe(this, k, height, u)
-                val bm = p?.thumb?.takeIf { it.isNotBlank() }?.let { Tik.fetchBitmap(it) }
+                probed.set(true)
+                val bm = p?.thumb?.takeIf { it.isNotBlank() }?.let { Tik.fetchBitmap(it) } ?: previewThumb
                 runOnUiThread {
                     if (p != null && p.err.isNotBlank()) { probeFailed(u, p.err); return@runOnUiThread }
                     title = p?.title ?: u; key = p?.key?.ifBlank { null } ?: Tik.urlKey(u); gotH = p?.height ?: 0
@@ -668,9 +681,12 @@ class MainActivity : Activity() {
     private fun failSheet(u: String, code: String, raw: String) {
         if (failOffered == u || isFinishing || code == "net" || code == "engine" || code == "busy") return   // their own internet: nothing for STAR to fix
         failOffered = u
+        if (code == "unsupported" && !Sites.added(this, u)) { addSiteSheet(u); return }
         val (dlg, box) = openSheet()
         box.addView(hand("that link didn't work 😕", 26f, Pal.red))
-        box.addView(label(Tik.why(raw, u).second, 14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        val whyText = if (code == "unsupported") "OWO gave this one everything it had, but this site keeps its videos locked away (or it's not a video page). Tell STAR, it may still get sorted."
+            else Tik.why(raw, u).second
+        box.addView(label(whyText, 14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
         box.addView(label("Tell STAR about it and it gets looked at. Everything below is optional.", 13.5f, Pal.muted).apply { setLineSpacing(0f, 1.2f) },
             lin(MATCH, WRAP).apply { topMargin = dpi(10) })
         box.addView(caps("What kind of link was it?"), lin(WRAP, WRAP).apply { topMargin = dpi(16) })
@@ -928,12 +944,76 @@ class MainActivity : Activity() {
         java.time.LocalDateTime.parse(s.replace(' ', 'T')).format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))
     } catch (e: Exception) { "" }
 
-    private fun about(tour: Boolean = false) = Tour.used(this, "about").let { aboutSheet("OWO TIK", "grab it, keep it.",
-        "Saves videos, songs (MP3 with cover) and pictures from a link in almost any app. Shows how much data it will use first, " +
-            "and can wait for free Wi-Fi.",
-        emptyList(),
-        "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true,
-        onTour = { tour() }, sound = true, tour = tour) }
+    private fun about(tour: Boolean = false) = Tour.used(this, "about").let {
+        val bubbleRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11))
+            addView(caps("BUBBLE"), lin(dpi(92), WRAP))
+            val v = label("", 14f, Pal.ink); addView(v, lin(0, WRAP, 1f))
+            fun bind() {
+                val on = BubbleService.wanted(this@MainActivity)
+                val allowed = BubbleService.allowed(this@MainActivity)
+                v.text = if (on) if (allowed) "On  ·  floating handle on screen edge" else "On (grant 'Draw over other apps')"
+                else "Off"
+                v.setTextColor(if (on && allowed) Pal.green else if (on) Pal.gold else Pal.muted)
+            }
+            bind()
+            setOnClickListener {
+                val allowed = BubbleService.allowed(this@MainActivity)
+                if (!allowed) {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")))
+                } else {
+                    val on = !BubbleService.wanted(this@MainActivity)
+                    BubbleService.setWanted(this@MainActivity, on)
+                    if (on) BubbleCmd.start(this@MainActivity) else BubbleCmd.stop(this@MainActivity)
+                    Sound.play("paste")
+                    bind()
+                }
+            }
+        }
+        val screenRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11))
+            addView(caps("SCREEN"), lin(dpi(92), WRAP))
+            val v = label("", 14f, Pal.ink); addView(v, lin(0, WRAP, 1f))
+            fun bindScreen() {
+                val on = ScreenLinkService.isEnabled(this@MainActivity)
+                v.text = if (on) "On  ·  ball reads the link from this screen" else "Off  ·  ball uses clipboard only — tap to turn on"
+                v.setTextColor(if (on) Pal.green else Pal.muted)
+            }
+            bindScreen()
+            setOnClickListener {
+                // Android 13+ blocks accessibility for apps installed from an APK ("Restricted setting"): show the way round first
+                if (!ScreenLinkService.isEnabled(this@MainActivity) && android.os.Build.VERSION.SDK_INT >= 33) unlockScreenSheet()
+                else startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        val sitesRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11))
+            addView(caps("SITES"), lin(dpi(92), WRAP))
+            val v = label("", 14f, Pal.ink); addView(v, lin(0, WRAP, 1f))
+            fun bindSites() {
+                val n = Sites.list(this@MainActivity).size
+                v.text = if (n == 0) "Add a site TIK doesn't know yet" else "$n added  ·  tap to see or add"
+                v.setTextColor(if (n == 0) Pal.muted else Pal.ink)
+            }
+            bindSites()
+            setOnClickListener { sitesSheet { bindSites() } }
+        }
+        val bubbleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bubbleRow, lin(MATCH, WRAP))
+            addView(screenRow, lin(MATCH, WRAP))
+            addView(sitesRow, lin(MATCH, WRAP))
+        }
+        aboutSheet("OWO TIK", "grab it, keep it.",
+            "Saves videos, songs (MP3 with cover) and pictures from a link in almost any app. Shows how much data it will use first, " +
+                "and can wait for free Wi-Fi.",
+            listOf("BUBBLE" to "Floating record on screen edge — tap for Video/Audio/Picture, drag to move, snaps to either edge",
+                "SCREEN" to "Optional: lets the ball find the link on the screen you're looking at. Only links are looked for, nothing leaves your phone"),
+            "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true,
+            onTour = { tour() }, sound = true, extra = { bubbleBox }, extraStop = "the bubble" to
+                "A small record lives on the screen edge. Tap it → Video / Audio / Picture. With SCREEN on, it finds the link on the screen you're looking at; otherwise it reads your clipboard. Long-press and drag to move it. Turn the ball on here.",
+            tour = tour) }
 
     // ---------------------------------------------------------------- showing people around
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
@@ -1235,6 +1315,83 @@ class MainActivity : Activity() {
         dlg.show()
     }
 
+    /** ADD A SITE. failed = the link that just failed (its site is filled in, then it's tried again); null = added by hand */
+    private fun addSiteSheet(failed: String?) {
+        val (dlg, box) = openSheet()
+        box.addView(hand(if (failed != null) "OWO hasn't met this site yet 👋" else "Add a site", 26f, Pal.red))
+        box.addView(label((if (failed != null) "This site and OWO haven't been introduced yet. Introduce them? " else "Got a site TIK doesn't open yet? Introduce it to OWO. ") +
+            "Once it's added, OWO gives this site its special treatment: this link and every one after it from the same site.",
+            15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        box.addView(caps("Site"), lin(WRAP, WRAP).apply { topMargin = dpi(16) })
+        val field = android.widget.EditText(this).apply {
+            setText(failed?.let { Sites.host(it) } ?: ""); hint = "example.com  (or paste any link from it)"
+            setHintTextColor(alpha(Pal.muted, 0.85f)); setTextColor(Pal.ink); textSize = 16f; typeface = Fonts.medium; isSingleLine = true
+            background = shape(alpha(Pal.ink, 0.06f), dp(14f), dpi(1), alpha(Pal.ink, 0.14f)); setPadding(dpi(14), dpi(12), dpi(14), dpi(12))
+            filters = arrayOf(android.text.InputFilter.LengthFilter(300))
+        }
+        box.addView(field, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
+        box.addView(label("Worth a try: sites that lock their videos (paid streaming, logins) still won't open up.",
+            13f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(btn("OK", Btn.RED) {
+            val h = Sites.add(this, field.text.toString())
+            if (h == null) { field.error = "That doesn't look like a site"; return@btn }
+            dlg.dismiss(); Sound.play("paste"); owo.react("paste"); Love.wantSite(this, h)
+            failOffered = ""          // if the sniffer can't crack it either, "tell STAR" may show for this link
+            if (failed != null) {     // try the link again, the new way
+                val k = kind.ifBlank { Bus.kind }.takeIf { it == "video" || it == "audio" } ?: "video"
+                val hh = if (kind.isNotBlank()) this.h else if (k == "video") Tik.BEST else 0
+                link.setText(failed); owoSay("nice to meet you, $h!", true); check(k, hh)
+            } else say("$h added. OWO will remember it.")
+        }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+        box.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.show()
+    }
+
+    /** YOUR SITES (About): see them, remove one, add one */
+    private fun sitesSheet(onChange: () -> Unit) {
+        val (dlg, box) = openSheet()
+        box.addView(hand("Your sites", 26f, Pal.red))
+        val list = Sites.list(this)
+        box.addView(label(if (list.isEmpty()) "None yet. When a site doesn't work, OWO offers to add it, or add one yourself."
+            else "OWO gives links from these sites its special treatment. Tap one to remove it.", 14.5f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        list.forEach { site ->
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(14), dpi(12), dpi(14), dpi(12))
+                background = shape(alpha(Pal.ink, 0.06f), dp(14f))
+                addView(label(site, 16f, Pal.ink, Fonts.medium), lin(0, WRAP, 1f))
+                addView(label("remove", 13.5f, Pal.red, Fonts.medium))
+                setOnClickListener { Sites.remove(this@MainActivity, site); dlg.dismiss(); onChange(); sitesSheet(onChange) }
+            }
+            box.addView(row, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        }
+        box.addView(btn("+ Add a site", Btn.RED) { dlg.dismiss(); addSiteSheet(null) }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+        box.addView(label("Done", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.show()
+    }
+
+    /** SCREEN needs accessibility; Android 13+ locks that for apps not from the Play Store. Walk people through unlocking it. */
+    private fun unlockScreenSheet() {
+        val (dlg, box) = openSheet()
+        box.addView(hand("Unlock SCREEN 🔓", 26f, Pal.red))
+        box.addView(label("If Android says \"Restricted setting\", it's just being a protective parent. OWO already signed the permission slip, you only need to hand it in:",
+            16f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        box.addView(label("1.  Tap Try switching it on, then tap OWO TIK ball. If you see \"Restricted setting\", tap OK.\n" +
+            "2.  Come back and tap Open App info.\n" +
+            "3.  Tap ⋮ (top corner) → Allow restricted settings.\n" +
+            "4.  Try switching it on again. Done!",
+            15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.4f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        box.addView(label("The ⋮ option only appears after Android has blocked it once, so step 1 matters. No SCREEN? The ball still works with copied links.",
+            14f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(btn("Try switching it on", Btn.RED) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(20) })
+        box.addView(btn("Open App info", Btn.OUTLINE) {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+        }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(label("Later", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.show()
+    }
+
     private fun crashSheet() {
         val (dlg, box) = openSheet()
         box.addView(hand("Oops, OWO tripped 🙈", 26f, Pal.red))
@@ -1279,10 +1436,9 @@ class MainActivity : Activity() {
         box.addView(label("Support OWO", 28f, Pal.ink, Fonts.bold))
         box.addView(label(Support.NOTE, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
             lin(MATCH, WRAP).apply { topMargin = dpi(10) })
-        box.addView(caps(Support.NETWORK), lin(WRAP, WRAP).apply { topMargin = dpi(20) })
-        box.addView(label(Support.NUMBER, 32f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(2) })
-        box.addView(btn("Send with MTN MoMo", Btn.RED) { Support.dial(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
-        box.addView(btn("Copy number", Btn.OUTLINE) { Support.copy(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(label(Support.SOON, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        box.addView(btn("Tell a friend", Btn.RED) { dlg.dismiss(); shareSheet() }, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
         dlg.show()
     }
 
