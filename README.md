@@ -82,11 +82,9 @@ Only the developer can read the daily numbers; other phones only see the two tot
 
 ## Support OWO ♥
 
-OWO apps are free, with no ads, made by one person. If one of them made your day easier, a small tip helps keep them coming:
+OWO apps are free, with no ads, made by one person. If one of them made your day easier, a small tip helps keep them coming.
 
-**MTN Mobile Money: 0780 449828**
-
-(In the app: About → *Support OWO* copies the number and opens the MoMo menu for you.)
+A worldwide tip jar is on its way ☕ Until then, the kindest tip is free: share OWO with a friend.
 
 ## Credits & licence
 
