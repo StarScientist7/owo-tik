@@ -390,6 +390,7 @@ class MainActivity : Activity() {
             else if (wasWelcomed && Love.shouldAskInvite(this)) owo.post { if (!isFinishing) inviteAskSheet() }
             else if (wasWelcomed && Brag.due(this) != null) Brag.due(this)?.let { m -> owo.post { if (!isFinishing) bragSheet(m) } }
             else if (wasWelcomed && !WhatsNew.shownNow && TipJar.due(this)) owo.post { if (!isFinishing) tipSheet() }
+            else if (wasWelcomed && !WhatsNew.shownNow) Love.shareNudge(this)?.let { line -> owo.postDelayed({ if (!isFinishing) owo.say(line) }, 1800) }
         }
         Updater.check(this, "owo-tik", false) { r -> updStrip(); r?.let { offerUpdate(it) } }
         refreshNet(); refreshShelf()
@@ -971,22 +972,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val screenRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11))
-            addView(caps("SCREEN"), lin(dpi(92), WRAP))
-            val v = label("", 14f, Pal.ink); addView(v, lin(0, WRAP, 1f))
-            fun bindScreen() {
-                val on = ScreenLinkService.isEnabled(this@MainActivity)
-                v.text = if (on) "On  ·  ball reads the link from this screen" else "Off  ·  ball uses clipboard only — tap to turn on"
-                v.setTextColor(if (on) Pal.green else Pal.muted)
-            }
-            bindScreen()
-            setOnClickListener {
-                // Android 13+ blocks accessibility for apps installed from an APK ("Restricted setting"): show the way round first
-                if (!ScreenLinkService.isEnabled(this@MainActivity) && android.os.Build.VERSION.SDK_INT >= 33) unlockScreenSheet()
-                else startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        }
         val sitesRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11))
             addView(caps("SITES"), lin(dpi(92), WRAP))
@@ -1002,17 +987,15 @@ class MainActivity : Activity() {
         val bubbleBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(bubbleRow, lin(MATCH, WRAP))
-            addView(screenRow, lin(MATCH, WRAP))
             addView(sitesRow, lin(MATCH, WRAP))
         }
         aboutSheet("OWO TIK", "grab it, keep it.",
             "Saves videos, songs (MP3 with cover) and pictures from a link in almost any app. Shows how much data it will use first, " +
                 "and can wait for free Wi-Fi.",
-            listOf("BUBBLE" to "Floating record on screen edge — tap for Video/Audio/Picture, drag to move, snaps to either edge",
-                "SCREEN" to "Optional: lets the ball find the link on the screen you're looking at. Only links are looked for, nothing leaves your phone"),
+            listOf("BUBBLE" to "Floating record on screen edge — tap for Video/Audio/Picture, drag to move, snaps to either edge"),
             "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true,
             onTour = { tour() }, sound = true, extra = { bubbleBox }, extraStop = "the bubble" to
-                "A small record lives on the screen edge. Tap it → Video / Audio / Picture. With SCREEN on, it finds the link on the screen you're looking at; otherwise it reads your clipboard. Long-press and drag to move it. Turn the ball on here.",
+                "A small record lives on the screen edge. Copy a link, tap it → Video / Audio / Picture. Long-press and drag to move it. Turn the ball on here.",
             tour = tour) }
 
     // ---------------------------------------------------------------- showing people around
@@ -1367,28 +1350,6 @@ class MainActivity : Activity() {
         }
         box.addView(btn("+ Add a site", Btn.RED) { dlg.dismiss(); addSiteSheet(null) }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
         box.addView(label("Done", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
-        dlg.show()
-    }
-
-    /** SCREEN needs accessibility; Android 13+ locks that for apps not from the Play Store. Walk people through unlocking it. */
-    private fun unlockScreenSheet() {
-        val (dlg, box) = openSheet()
-        box.addView(hand("Unlock SCREEN 🔓", 26f, Pal.red))
-        box.addView(label("If Android says \"Restricted setting\", it's just being a protective parent. OWO already signed the permission slip, you only need to hand it in:",
-            16f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
-        box.addView(label("1.  Tap Try switching it on, then tap OWO TIK ball. If you see \"Restricted setting\", tap OK.\n" +
-            "2.  Come back and tap Open App info.\n" +
-            "3.  Tap ⋮ (top corner) → Allow restricted settings.\n" +
-            "4.  Try switching it on again. Done!",
-            15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.4f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
-        box.addView(label("The ⋮ option only appears after Android has blocked it once, so step 1 matters. No SCREEN? The ball still works with copied links.",
-            14f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
-        box.addView(btn("Try switching it on", Btn.RED) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-            lin(MATCH, WRAP).apply { topMargin = dpi(20) })
-        box.addView(btn("Open App info", Btn.OUTLINE) {
-            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
-        }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
-        box.addView(label("Later", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
         dlg.show()
     }
 

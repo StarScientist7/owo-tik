@@ -7,13 +7,10 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.3"
+    const val FOR = "2.3.1"
     val ITEMS = listOf(
-        "Floating ball" to "Switch it on in i and TIK's vinyl ball floats over your other apps. See something good? Tap the ball and grab it right there.",
-        "Copies the link for you" to "With TIK's helper on, the ball taps Share and Copy link by itself in YouTube, TikTok, Instagram and more.",
-        "Details in seconds" to "YouTube sizes now show in about 15 seconds instead of two minutes. Your patience can finally retire.",
-        "Add a site" to "TIK doesn't know a site yet? Add it, and OWO learns to find the video on that page.",
-        "Your counts, your call" to "New switch in i: turn the anonymous daily counts off any time. No names, files or messages were ever in them.")
+        "Simpler ball" to "The ball now uses the link you copy, every time. The screen helper is gone: it was fussy and added little.",
+        "Counts, explained" to "Switching the anonymous counts off now shows you first what they're for. Saying no is still one tap. OWO may sigh about it once in a while.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

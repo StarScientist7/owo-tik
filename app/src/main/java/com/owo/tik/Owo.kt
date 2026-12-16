@@ -48,7 +48,10 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
     private var speechLayout: android.text.StaticLayout? = null
     private val tp = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
     /** a little speech bubble for a few seconds (longer lines stay a bit longer) */
+    private var held = ""
+    private fun sayHeld() { if (held.isNotEmpty()) { val h = held; held = ""; postDelayed({ say(h) }, 900) } }
     fun say(text: String) {
+        if (!portrait && !onStage && text.isNotBlank()) { held = text; return }   // not out yet: say it when he walks on
         if (portrait || !onStage || text.isBlank()) return
         speech = text; speechT = 0f; speechLayout = null
         speechDur = (2.4f + text.length * 0.055f).coerceIn(2.8f, 6.5f)
@@ -112,11 +115,11 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
 
     /** after the opening REC→flash: he walks out from behind the (i) */
     fun enter() {
-        if (!moving || portrait) { onStage = true; place(); invalidate(); return }
+        if (!moving || portrait) { onStage = true; place(); invalidate(); sayHeld(); return }
         if (onStage) return
         val f = floors().firstOrNull() ?: return
         val h = hideOf?.invoke()
-        onStage = true; floor = 0; gy = f.bottom; face = -1f
+        onStage = true; floor = 0; gy = f.bottom; face = -1f; sayHeld()
         x = h?.centerX() ?: (f.right + body * 2)
         target = lo() + (hi() - lo()) * (0.5f + Random.nextFloat() * 0.4f)
         kick()

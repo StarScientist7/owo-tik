@@ -119,11 +119,40 @@ object Love {
     fun sharing(c: Context) = prefs(c).getBoolean("share", true)
     fun setSharing(c0: Context, on: Boolean) {
         val c = c0.applicationContext
-        prefs(c).edit().putBoolean("share", on).apply()
+        prefs(c).edit().putBoolean("share", on).apply { if (!on) putLong("shareOffAt", System.currentTimeMillis()) }.apply()
         if (!on) thread { try { if (ready(c) && auth(c)) http("DELETE", node("live/$uid")) } catch (_: Exception) { } }
     }
+    /** counts switched off: OWO mentions it casually, a week later, then once a month, 3 times ever */
+    private val NUDGES = listOf(
+        "Psst… counts are off, so STAR can't tell anyone uses me. Flip them back on in i? 🙏",
+        "With counts off, STAR's flying blind. They're only numbers! The switch is in i.",
+        "Last time I'll ask, promise: counts help keep me free. Back on in i, if you like.")
+    fun shareNudge(c: Context): String? {
+        if (sharing(c)) return null
+        val p = prefs(c); val now = System.currentTimeMillis(); val n = p.getInt("shareNudges", 0)
+        val off = p.getLong("shareOffAt", 0L); if (n >= NUDGES.size || off == 0L) return null
+        val last = p.getLong("shareNudgeAt", 0L)
+        val next = if (last > 0) last + 30 * 86_400_000L else off + 7 * 86_400_000L
+        if (now < next) return null
+        p.edit().putInt("shareNudges", n + 1).putLong("shareNudgeAt", now).apply()
+        return NUDGES[n]
+    }
+    /** the tiny "why" pop-up before counts go off */
+    const val WHY = "These counts are only numbers: how often the app opens, minutes used, things done. They show STAR which apps people really use and what to fix first, and keep the apps free. No names, no files, no messages. Ever."
+    private fun askOff(c: Context, ask: ((() -> Unit) -> Unit)?, off: () -> Unit) {
+        if (ask != null) { ask { setSharing(c, false); off() }; return }   // the app's own sheet
+        try {
+            android.app.AlertDialog.Builder(c)
+                .setTitle("Before you switch off…")
+                .setMessage(WHY)
+                .setPositiveButton("Keep sharing ♥", null)
+                .setNegativeButton("Switch off") { _, _ -> setSharing(c, false); off() }
+                .show()
+        } catch (_: Exception) { setSharing(c, false); off() }
+    }
     /** the switch row for the i menu, drawn with the app's own [mk] text style and colours */
-    fun shareRow(c: Context, mk: (CharSequence, Float, Int) -> android.widget.TextView, ink: Int, dim: Int, accent: Int, track: Int): android.view.View {
+    fun shareRow(c: Context, mk: (CharSequence, Float, Int) -> android.widget.TextView, ink: Int, dim: Int, accent: Int, track: Int,
+                 ask: ((() -> Unit) -> Unit)? = null): android.view.View {
         val dp = c.resources.displayMetrics.density
         val col = android.widget.LinearLayout(c).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt()) }
         val row = android.widget.LinearLayout(c).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
@@ -132,7 +161,13 @@ object Love {
             isChecked = sharing(c); contentDescription = "Share anonymous counts"
             thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, 0xFFF2F2F2.toInt()))
             trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent and 0x66FFFFFF, track))
-            setOnCheckedChangeListener { _, on -> setSharing(c, on) } }, android.widget.LinearLayout.LayoutParams(-2, -2))
+            var quiet = false
+            setOnCheckedChangeListener { sw, on ->
+                if (quiet) return@setOnCheckedChangeListener
+                if (on) { setSharing(c, true); return@setOnCheckedChangeListener }
+                quiet = true; sw.isChecked = true; quiet = false          // stays on until they answer the pop-up
+                askOff(c, ask) { quiet = true; sw.isChecked = false; quiet = false }
+            } }, android.widget.LinearLayout.LayoutParams(-2, -2))
         col.addView(row)
         col.addView(mk("Helps STAR see which apps people use. No names, no files, no messages.", 11.5f, dim))
         return col

@@ -183,7 +183,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     }
     onSupport?.let { f -> btn("Support & feedback ♥", Btn.RED) { dlg.dismiss(); f() }.let { b -> box.addView(b, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
         stops += Stop("support & feedback", "Tell OWO what you think (an idea, a bug, a kind word), straight to the person who makes it. And if OWO helps you, a small tip is welcome. Totally optional.", { listOf(b) }) } }
-    box.addView(Love.shareRow(this, { t, s, c -> label(t, s, c) }, Pal.ink, Pal.muted, Pal.red, Pal.line))
+    box.addView(Love.shareRow(this, { t, s, c -> label(t, s, c) }, Pal.ink, Pal.muted, Pal.red, Pal.line, ask = { off -> countsOffSheet(off) }))
     // the little tools: one row of drawn tiles instead of a stack of buttons (room for more later, same height)
     val tools = LinearLayout(this)
     val doodles = mutableListOf<Doodle>()
@@ -260,4 +260,14 @@ private fun Activity.loveCard(dlg: Dialog): View {
     dlg.setOnDismissListener { card.tag = "done"; card.removeCallbacks(tick) }
     card.post(tick)
     return card
+}
+
+/** the tiny "why" before counts go off, in this app's own sheet style */
+fun Activity.countsOffSheet(off: () -> Unit) {
+    val (dlg, box) = openSheet()
+    box.addView(hand("Before you switch off…", 26f, Pal.red))
+    box.addView(label(Love.WHY, 15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+    box.addView(btn("Keep sharing ♥", Btn.RED) { dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+    box.addView(label("Switch off", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss(); off() } }, lin(MATCH, WRAP))
+    dlg.show()
 }

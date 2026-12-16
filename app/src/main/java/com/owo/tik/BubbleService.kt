@@ -35,7 +35,7 @@ import kotlin.math.abs
  * disc + grooves + red OWO label. It gently bobs via a view animator, so
  * drawing it costs nothing while it sits still — no per-frame redraws.
  * Tap the ball -> Video / Audio / Picture. The link comes first from the
- * current screen (ScreenLinkService, if the user enabled it), else clipboard.
+ * clipboard.
  */
 class BubbleService : Service() {
 
@@ -129,12 +129,6 @@ class BubbleService : Service() {
         if (expanded) { closeMenu(); return }
         // the tap on the ball that just closed the menu (outside touch) must not reopen it
         if (android.os.SystemClock.uptimeMillis() - menuClosedAt < 500) return
-        // in YouTube/TikTok/IG…: press Share → Copy link for the user first (if TIK's screen helper is on)
-        if (ScreenLinkService.canAutoCopy()) {
-            val pressedAt = System.currentTimeMillis()
-            ScreenLinkService.autoCopy { copied -> grab(if (copied) pressedAt else 0L, strict = !copied && ScreenLinkService.tried) }
-            return
-        }
         grab(0L)
     }
 
@@ -179,16 +173,12 @@ class BubbleService : Service() {
         })
         root.addView(head, lin(WRAP, WRAP))
 
-        // link: current screen first (if enabled), then clipboard
-        // whichever is newer wins: the link seen on screen, or the one just copied
-        val seen = ScreenLinkService.freshLink(this)
-        val seenAt = getSharedPreferences("bubble", MODE_PRIVATE).getLong("screen_at", 0L)
+        // link: from the clipboard
         // couldn't copy this app's video: an old link from earlier is not what the user means
         val copied = Tik.findLink(clipText)?.takeUnless { strict && System.currentTimeMillis() - clipAt > 30_000L }
-        val fromScreen = if (seen != null && (copied == null || seenAt > clipAt)) seen else null
-        val link = fromScreen ?: copied
+        val link = copied
         val hasLink = link != null
-        val src = if (fromScreen != null) "From this screen · " else ""
+        val src = ""
         var first = true
 
         fun option(iconStr: String, labelStr: String, subStr: String, kindStr: String, colorVal: Int) {
