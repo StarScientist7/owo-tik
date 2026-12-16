@@ -1,0 +1,15 @@
+name: "💡 I have an idea"
+description: Something that would make OWO TIK better for you.
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's the idea?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would it help you do?
+      description: The problem behind the idea matters most. There may be an even simpler way to solve it.
