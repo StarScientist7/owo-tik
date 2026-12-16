@@ -1,0 +1,35 @@
+name: "🐞 Something broke"
+description: OWO TIK did something it shouldn't, or didn't do something it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for taking the time! The more you share, the faster it gets fixed. (You can also send a note from the app: tap **i → Support & feedback**.)"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can STAR make it happen too?
+      placeholder: "1. Open OWO TIK\n2. Tap ...\n3. ..."
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: "Tap **i** in the app, it's at the top."
+      placeholder: "e.g. 2.2.1"
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: "e.g. TECNO Spark 20, Android 14"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots help a lot. Please leave out anything personal.
