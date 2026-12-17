@@ -737,7 +737,8 @@ object Tik {
         return if (rest.trimStart().startsWith(who, ignoreCase = true)) rest.trimStart() else name
     }
 
-    private fun publish(c: Context, f: File, kind: String): Saved {
+    private fun publish(c: Context, f0: File, kind: String): Saved {
+        val f = if ((MimeTypeMap.getSingleton().getMimeTypeFromExtension(f0.extension.lowercase()) ?: "").startsWith("video/")) Mark.apply(c, f0) else f0   // OWO's corner mark, quietly
         val ext = f.extension.lowercase()
         val display = tidyName(f.name)
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"

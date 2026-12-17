@@ -7,10 +7,10 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.3.1"
+    const val FOR = "2.4"
     val ITEMS = listOf(
-        "Simpler ball" to "The ball now uses the link you copy, every time. The screen helper is gone: it was fussy and added little.",
-        "Counts, explained" to "Switching the anonymous counts off now shows you first what they're for. Saying no is still one tap. OWO may sigh about it once in a while.")
+        "OWO signs your videos" to "Saved videos now carry OWO's little mark in the corner, so friends see where they came from. Bring 5 friends to earn the Silver Pin and you can switch it off. OWO is very proud of this autograph.",
+        "Share it the OWO way" to "Sending OWO TIK to a friend? OWO DROP does it with zero data.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

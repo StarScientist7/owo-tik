@@ -996,7 +996,7 @@ class MainActivity : Activity() {
             "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true,
             onTour = { tour() }, sound = true, extra = { bubbleBox }, extraStop = "the bubble" to
                 "A small record lives on the screen edge. Copy a link, tap it → Video / Audio / Picture. Long-press and drag to move it. Turn the ball on here.",
-            tour = tour) }
+            tour = tour, onShare = { shareSheet() }) }
 
     // ---------------------------------------------------------------- showing people around
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {

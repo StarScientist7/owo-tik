@@ -32,8 +32,8 @@ object ShareApp {
         cc == null || cc in COSTLY
     } catch (_: Exception) { true }
     /** the line under "Send the app itself", fitted to where the phone is */
-    fun offlineLine(c: Context) = if (dataCostly(c)) "Goes by Xender, SHAREit, Bluetooth or WhatsApp. Your friend's data bundle will thank you."
-        else "Goes by Nearby Share, Bluetooth or any chat app. Works even in a basement with zero bars."
+    fun offlineLine(c: Context) = if (dataCostly(c)) "Goes by OWO DROP, Bluetooth or WhatsApp. Your friend's data bundle will thank you."
+        else "Goes by OWO DROP, Quick Share, Bluetooth or any chat app. Works even in a basement with zero bars."
 
     /** send this installed app's own APK (no download needed on the other side); false if this phone can't */
     fun sendApk(a: Activity): Boolean = try {

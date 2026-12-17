@@ -144,7 +144,7 @@ fun Activity.ask(title: String, msg: String, yes: String, no: String?, onNo: () 
 fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List<Pair<String, String>>, repo: String,
                         onUpdate: (() -> Unit)? = null, onSupport: (() -> Unit)? = null, love: Boolean = false,
                         extra: (() -> View)? = null, onTour: (() -> Unit)? = null, sound: Boolean = false,
-                        extraStop: Pair<String, String>? = null, tour: Boolean = false) {
+                        extraStop: Pair<String, String>? = null, tour: Boolean = false, onShare: (() -> Unit)? = null) {
     val (dlg, box) = openSheet()
     val stops = ArrayList<Stop>()      // the About tour, built alongside the sheet
     box.addView(ImageView(this).apply { setImageResource(applicationInfo.icon) }, lin(dpi(68), dpi(68)))
@@ -184,6 +184,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     onSupport?.let { f -> btn("Support & feedback ♥", Btn.RED) { dlg.dismiss(); f() }.let { b -> box.addView(b, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
         stops += Stop("support & feedback", "Tell OWO what you think (an idea, a bug, a kind word), straight to the person who makes it. And if OWO helps you, a small tip is welcome. Totally optional.", { listOf(b) }) } }
     box.addView(Love.shareRow(this, { t, s, c -> label(t, s, c) }, Pal.ink, Pal.muted, Pal.red, Pal.line, ask = { off -> countsOffSheet(off) }))
+    if (onShare != null) box.addView(markRow { dlg.dismiss(); onShare() })
     // the little tools: one row of drawn tiles instead of a stack of buttons (room for more later, same height)
     val tools = LinearLayout(this)
     val doodles = mutableListOf<Doodle>()
@@ -263,6 +264,58 @@ private fun Activity.loveCard(dlg: Dialog): View {
 }
 
 /** the tiny "why" before counts go off, in this app's own sheet style */
+/** "OWO's mark on videos" switch for the i menu: greyed out until the Silver Pin (5 friends); switching off asks first */
+fun Activity.markRow(onShare: () -> Unit): View {
+    val open = Mark.unlocked(this)
+    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dpi(14), 0, dpi(4)) }
+    val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+    row.addView(label("OWO's mark on videos", 13.5f, Pal.ink), lin(0, WRAP, 1f))
+    val sw = android.widget.Switch(this).apply {
+        isChecked = Mark.on(this@markRow); contentDescription = "OWO's mark on videos"
+        thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.red, 0xFFF2F2F2.toInt()))
+        trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.red and 0x66FFFFFF, Pal.line))
+    }
+    row.addView(sw, lin(WRAP, WRAP)); col.addView(row)
+    col.addView(label(if (open) "A small OWO face in the corner of the videos you save. No sound."
+        else "Unlocks with the Silver Pin: bring ${Mark.FRIENDS_TO_UNLOCK} friends.", 11.5f, Pal.muted))
+    if (!open) {                                   // greyed out; a tap explains and points to Share
+        sw.isEnabled = false; sw.isClickable = false; sw.alpha = 0.45f
+        col.setOnClickListener { markLockedSheet(onShare) }
+    } else {
+        var quiet = false
+        sw.setOnCheckedChangeListener { v, on ->
+            if (quiet) return@setOnCheckedChangeListener
+            if (on) { Mark.set(this, true); return@setOnCheckedChangeListener }
+            quiet = true; v.isChecked = true; quiet = false          // stays on until they answer
+            markOffSheet { Mark.set(this, false); quiet = true; v.isChecked = false; quiet = false }
+        }
+    }
+    return col
+}
+
+fun Activity.markLockedSheet(onShare: () -> Unit) {
+    val (dlg, box) = openSheet(); val n = Love.friends(this)
+    box.addView(hand("OWO signs your videos", 26f, Pal.red))
+    box.addView(label("Every video you save gets OWO's little mark in the corner. It's how friends find OWO TIK, and it helps keep the app free. " +
+        "Bring ${Mark.FRIENDS_TO_UNLOCK} friends with your invite code to earn the Silver Pin, and the power to switch the mark off.",
+        15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+    box.addView(label(if (n > 0) "You've brought $n so far. ${Mark.FRIENDS_TO_UNLOCK - n} to go!" else "OWO is very proud of this autograph, by the way.",
+        14f, Pal.red, Fonts.regular), lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+    box.addView(btn("Share OWO TIK", Btn.RED) { dlg.dismiss(); onShare() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+    box.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+    dlg.show()
+}
+
+fun Activity.markOffSheet(off: () -> Unit) {
+    val (dlg, box) = openSheet()
+    box.addView(hand("Before you switch off…", 26f, Pal.red))
+    box.addView(label("OWO's mark is how people who watch your videos find OWO TIK. It's small, it never makes a sound, and it helps keep the app free.",
+        15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+    box.addView(btn("Keep the mark ♥", Btn.RED) { dlg.dismiss() }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+    box.addView(label("Switch off", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss(); off() } }, lin(MATCH, WRAP))
+    dlg.show()
+}
+
 fun Activity.countsOffSheet(off: () -> Unit) {
     val (dlg, box) = openSheet()
     box.addView(hand("Before you switch off…", 26f, Pal.red))
