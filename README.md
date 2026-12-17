@@ -77,6 +77,7 @@ To power the **♥ love tracker** in About (how many phones use OWO TIK right no
 - a random ID made on first launch (not linked to your name, number, Google account or phone serial)
 - once a day: the app version, your country (from the mobile network or SIM, not GPS), phone model, Android version, how many times you opened the app, and how many files you saved that day
 - while the app is on screen: a tiny "I'm here" ping every 3 seconds, so the live count stays accurate (about 2 MB per hour of screen time; nothing when the app is closed)
+- when you use **Add a site**: just the website's name (for example `example.com`), once per phone, so STAR can see which sites people want most. Never the link or the video
 
 Only the developer can read the daily numbers; other phones only see the two totals in the love tracker.
 
