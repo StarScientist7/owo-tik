@@ -52,6 +52,9 @@ object Sites {
     /** the media OWO's sniffer caught on this page lately (10 min: covers preview then download), else null */
     fun cached(page: String): String? = cache[page]?.takeIf { System.currentTimeMillis() - it.time < 600_000 }?.media
 
+    /** OPEN IN TIK: the person watched the page in TIK's own browser and it caught the media; remember it for this page */
+    fun remember(page: String, media: String, title: String, hdrs: List<String>) { headers[media] = hdrs; cache[page] = Found(media, title) }
+
     /** sniff an added site's page now: the media link the page plays, or null */
     fun sniffNow(c: Context, page: String, kind: String): String? {
         cached(page)?.let { return it }
@@ -59,8 +62,8 @@ object Sites {
         cache[page] = f; return f.media
     }
 
-    private val MEDIA = Regex("""\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)""", RegexOption.IGNORE_CASE)
-    private val AUDIO = Regex("""\.(mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)""", RegexOption.IGNORE_CASE)
+    val MEDIA = Regex("""\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)""", RegexOption.IGNORE_CASE)
+    val AUDIO = Regex("""\.(mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)""", RegexOption.IGNORE_CASE)
 
     /** what the page's own players point at + og/twitter tags; also mutes and nudges every player so it starts loading */
     private const val PROBE_JS = """(function(){var o=[];

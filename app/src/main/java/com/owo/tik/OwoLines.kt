@@ -8,6 +8,40 @@ import kotlin.random.Random
 object OwoLines {
     private fun pick(vararg s: String) = s[Random.nextInt(s.size)]
 
+    /** under the % while TIK works. Silly, never about the mark (that step stays invisible) */
+    val WORKING = listOf(
+        "tightening the bolts on every pixel 🔩",
+        "drilling the bytes into place 🛠",
+        "untangling the internet cables 🧶",
+        "asking the server nicely. twice.",
+        "polishing each frame by hand ✨",
+        "feeding the hamster that runs the Wi-Fi 🐹",
+        "sweeping up loose bytes 🧹",
+        "counting pixels… 1, 2, lots",
+        "stitching the sound to the picture 🧵",
+        "OWO is carrying it home on his head 📦",
+        "warming up the film projector 🎞",
+        "teaching the bits to stand in a straight line",
+        "wrapping your file in bubble wrap 🫧",
+        "screwing in the last few seconds 🪛",
+        "blowing on it so it cools down 🌬",
+        "ironing out the wrinkles in the video 👕",
+        "oiling the download gears ⚙️",
+        "folding the video neatly so it fits 📐",
+        "OWO is pedalling the server bicycle 🚲",
+        "shaking the last bytes out of the bag 🛍",
+        "hammering the frames flat 🔨",
+        "pouring the sound in slowly. no spills 🥤",
+        "giving every pixel a fresh haircut 💈",
+        "tuning the colours like a guitar 🎸",
+        "packing it tighter than a taxi at rush hour 🚐",
+        "asking the cloud to hurry up ☁️",
+        "stacking frames like chapati 🫓",
+        "dusting off the old film reel 🎥",
+        "glueing the seconds together 🧴",
+        "OWO is double-checking the screws 🔧",
+    )
+
     /** a download title, trimmed for a bubble */
     fun short(t: String): String {
         val c = t.replace(Regex("""\s+"""), " ").replace(Regex("""#\S+"""), "").trim().ifEmpty { "that one" }

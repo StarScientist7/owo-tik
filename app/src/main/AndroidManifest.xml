@@ -46,6 +46,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- STATUS SAVER: WhatsApp statuses the person already watched (folder picked once) -->
+        <activity android:name=".StatusActivity" android:exported="false" />
+        <!-- OPEN IN TIK: a visible browser for posts a site only shows to browsers -->
+        <activity android:name=".WatchActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <activity android:name=".GrabActivity" android:exported="false"
             android:theme="@style/Theme.OwoTik.Grab"
             android:taskAffinity=""
@@ -62,6 +67,9 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <!-- DAILY NUDGE: at most one evening note, only on days TIK wasn't opened -->
+        <service android:name=".NudgeJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".LoveJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".GrabWidget" android:exported="false" android:label="Grab a link">

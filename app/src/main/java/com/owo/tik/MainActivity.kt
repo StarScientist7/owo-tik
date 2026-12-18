@@ -119,6 +119,8 @@ class MainActivity : Activity() {
     private lateinit var gArt: MediaArt
     private lateinit var gTitle: TextView
     private lateinit var gInfo: TextView
+    private lateinit var gFun: TextView
+    private var funAt = 0L; private var funIdx = -1
     private lateinit var gSlow: TextView
     private var slowSince = 0L
     private lateinit var gFill: View
@@ -216,9 +218,13 @@ class MainActivity : Activity() {
         val lc = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         card(lc, 8)
         link = EditText(this).apply {
-            hint = "Paste a link from any app"; setHintTextColor(Pal.muted); setTextColor(Pal.ink)
+            hint = "Paste a link, or type a song"; setHintTextColor(Pal.muted); setTextColor(Pal.ink)
             typeface = Fonts.regular; textSize = 15f; isSingleLine = true; background = null
-            inputType = InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_DONE
+            inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH
+            // SONG SEARCH: the keyboard's search key on a typed name = find the song (as audio)
+            setOnEditorActionListener { _, a, _ ->
+                if (a == EditorInfo.IME_ACTION_SEARCH && Tik.findLink(text.toString()) == null && text.isNotBlank()) { searchSheet(text.toString(), "audio"); true } else false
+            }
             setPadding(dpi(10), dpi(10), dpi(6), dpi(10))
         }
         btnPaste = btn("Paste") { pasteOrClear() }.apply { textSize = 14f; setPadding(dpi(16), dpi(10), dpi(16), dpi(10)) }
@@ -240,11 +246,26 @@ class MainActivity : Activity() {
                 t.background = ripple(shape(Pal.card, dp(22f)), dp(22f))
                 t.addView(MediaArt(this, k), lin(MATCH, dpi(70)))
                 t.addView(label(name, 16f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(10) })
-                t.addView(label(sub, 12f, Pal.muted))
+                t.addView(label(sub, 12f, Pal.muted).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))   // centred under the name on every tile
                 t.setOnClickListener { tap(it); check(k, if (k == "video") Tik.BEST else 0) }
                 formats.addView(t, lin(0, WRAP, 1f).apply { if (i > 0) leftMargin = dpi(6); if (i < 2) rightMargin = dpi(6) })
             }
         col.addView(formats, lin(MATCH, WRAP)); formatsRow = formats
+        // STATUS SAVER: a slim button under the three tiles (keeps the three-tile look)
+        val st = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16), dpi(12), dpi(14), dpi(12))
+            // a gentle green: a light wash of WhatsApp-ish green over the card, thin green edge (never loud)
+            background = ripple(shape(blend(Pal.card, Pal.green, 0.16f), dp(18f), dpi(1), alpha(Pal.green, 0.45f)), dp(18f))
+            addView(label("◎", 20f, Pal.green, Fonts.bold), lin(WRAP, WRAP).apply { rightMargin = dpi(12) })
+            val t = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            t.addView(label("WhatsApp Status", 15f, Pal.ink, Fonts.bold))
+            t.addView(label("Save the ones you've watched · no data", 12f, Pal.muted))
+            addView(t, lin(0, WRAP, 1f))
+            addView(label("›", 22f, Pal.green, Fonts.bold))
+            contentDescription = "WhatsApp Status saver"
+            setOnClickListener { tap(it); startActivity(Intent(this@MainActivity, StatusActivity::class.java)) }
+        }
+        col.addView(st, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
         btnQueue = btn("Queue it for free Wi-Fi", Btn.OUTLINE) { queueIt() }
         col.addView(btnQueue, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
 
@@ -281,6 +302,9 @@ class MainActivity : Activity() {
         prog.addView(bar, lin(MATCH, dpi(4)).apply { topMargin = dpi(12) })
         gInfo = label("", 13.5f, Pal.muted, Fonts.medium).apply { gravity = Gravity.CENTER }
         prog.addView(gInfo, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        // a silly line under the %, a new one (and a new colour) every few seconds while it works
+        gFun = hand("", 17f, Pal.muted).apply { gravity = Gravity.CENTER; visibility = View.GONE }
+        prog.addView(gFun, lin(MATCH, WRAP).apply { topMargin = dpi(2) })
         // honest note when a download crawls: TIK has no server, so slowness is the network or the site
         gSlow = hand("slow network: that's your connection (or the site), not TIK", 18f, Pal.red).apply {
             gravity = Gravity.CENTER; visibility = View.GONE }
@@ -380,6 +404,7 @@ class MainActivity : Activity() {
         owoTest(intent)
         lastTouch = System.currentTimeMillis(); factsToday = 0; owo.removeCallbacks(idle); owo.postDelayed(idle, 5_000)
         super.onResume()
+        Nudge.opened(this)          // DAILY NUDGE: opened today = no note tonight; books the next evening
         if (BubbleService.wanted(this)) BubbleCmd.start(this)
         Updater.resume(this); Love.onReply = { replySheet(it) }; Love.resume(this)
         if (Crash.unseen(this)) owo.post { if (!isFinishing) crashSheet() }
@@ -444,7 +469,8 @@ class MainActivity : Activity() {
         gTitle.text = t
         gFill.scaleX = (p.coerceAtLeast(0f) / 100f)
         val verb = when (Bus.kind) { "audio" -> "Spinning up"; "picture" -> "Developing"; else -> "Rolling" }
-        gInfo.text = if (p < 0) "$verb…" else "%.0f%%".format(p) + if (info.isNotBlank()) "  ·  $info" else ""
+        gInfo.text = if (p < 0) "$verb…" else "%.0f%%".format(p)          // just the total: no speed, no stage names
+        funLine()
         slowNote(info)
     }
 
@@ -460,7 +486,21 @@ class MainActivity : Activity() {
         if (show != (gSlow.visibility == View.VISIBLE)) gSlow.visibility = if (show) View.VISIBLE else View.GONE
     }
 
+    /** every ~7 s: the next silly line, each in its own colour (never about the mark: that stays invisible) */
+    private fun funLine() {
+        val now = System.currentTimeMillis()
+        if (gFun.visibility == View.VISIBLE && now - funAt < 7_000) return
+        funAt = now
+        val lines = OwoLines.WORKING
+        funIdx = (funIdx + 1 + kotlin.random.Random.nextInt(lines.size - 1)) % lines.size
+        val colors = intArrayOf(Pal.red, Pal.gold, Pal.blue, Pal.green, 0xFFB57BFF.toInt(), 0xFFFF8A3D.toInt(), 0xFF2FB8B8.toInt(), 0xFFFF6FA8.toInt())
+        gFun.text = lines[funIdx]; gFun.setTextColor(colors[funIdx % colors.size])
+        if (gFun.visibility != View.VISIBLE) gFun.visibility = View.VISIBLE
+        gFun.alpha = 0f; gFun.animate().alpha(1f).setDuration(220).start()
+    }
+
     private fun endProgress(s: String) {
+        gFun.visibility = View.GONE
         slowSince = 0L; gSlow.visibility = View.GONE
         dot.live = false; owo.busy(false)
         if (prog.visibility != View.VISIBLE) return
@@ -507,6 +547,7 @@ class MainActivity : Activity() {
 
     /** replaces Download for one preview (a photo post offers "Get the picture") */
     private var goAction: (() -> Unit)? = null
+    private val REQ_WATCH = 77
     /** the failed link the "tell STAR" box was already offered for */
     private var failOffered = ""
     private var plChecked = ""          // a link already looked at as a playlist ("Just this one" / not a playlist)
@@ -514,6 +555,9 @@ class MainActivity : Activity() {
     private fun check(k: String, height: Int, lowering: Boolean = false) {
         if (k == "audio" || k == "picture") Tour.used(this, k)
         recheck = lowering
+        // SONG SEARCH: words, not a link -> look it up (video or audio; a picture needs a link)
+        val typed = link.text.toString().trim()
+        if (!lowering && k != "picture" && Tik.findLink(typed) == null && typed.length >= 2) { searchSheet(typed, k); return }
         val u = currentLink() ?: return
         refreshNet()
         if (k != "picture" && !lowering && u != plChecked && Tik.looksLikePlaylist(u)) { checkPlaylist(k, height, u); return }
@@ -581,6 +625,49 @@ class MainActivity : Activity() {
     }
 
     /** a playlist: pick which ones, see the total size first, then grab them now or queue them for free Wi-Fi */
+    /** SONG SEARCH: the top YouTube matches for what was typed; tap one = the usual preview (size first, then Download) */
+    private fun searchSheet(q: String, k: String) {
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(link.windowToken, 0)
+        val (dlg, box) = openSheet()
+        box.addView(hand(if (k == "audio") "finding that song 🎧" else "finding that video 🎬", 26f, Pal.red))
+        box.addView(label("“${q.take(60)}”", 14f, Pal.muted), lin(MATCH, WRAP).apply { topMargin = dpi(2) })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val wait = Owo(this, portrait = true)
+        list.addView(wait, lin(dpi(64), dpi(64)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dpi(16) })
+        list.addView(label("searching… (about 0.1 MB with the pictures)", 13f, Pal.muted).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { bottomMargin = dpi(10) })
+        box.addView(list, lin(MATCH, WRAP))
+        box.addView(label("Not now", 15f, Pal.muted).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(4)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.show(); Sound.play("paste", 0.5f)
+        thread {
+            val hits = Tik.search(this, q)
+            runOnUiThread {
+                if (!dlg.isShowing) return@runOnUiThread
+                list.removeAllViews()
+                if (hits.isNullOrEmpty()) {
+                    list.addView(label(if (hits == null) "Couldn't search just now. Check the internet and try again." else "Nothing found. Try adding the artist's name too.",
+                        14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+                    return@runOnUiThread
+                }
+                list.addView(caps("tap the one you mean"), lin(MATCH, WRAP).apply { topMargin = dpi(14); bottomMargin = dpi(4) })
+                hits.forEach { hit ->
+                    val row = LinearLayout(this).apply {
+                        gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8), dpi(8), dpi(12), dpi(8))
+                        background = ripple(shape(alpha(Pal.ink, 0.05f), dp(14f)), dp(14f))
+                    }
+                    val img = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = shape(Pal.card, dp(8f)); clipToOutline = true }
+                    row.addView(img, lin(dpi(84), dpi(48)).apply { rightMargin = dpi(12) })
+                    val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    t.addView(label(hit.title, 14.5f, Pal.ink, Fonts.medium).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                    t.addView(label(listOf(hit.who, "%d:%02d".format(hit.dur / 60, hit.dur % 60)).filter { it.isNotBlank() }.joinToString("  ·  "), 12f, Pal.muted).apply { maxLines = 1 })
+                    row.addView(t, lin(0, WRAP, 1f))
+                    row.setOnClickListener { tap(it); dlg.dismiss(); link.setText(hit.url); plChecked = hit.url; check(k, if (k == "video") Tik.BEST else 0) }
+                    list.addView(row, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
+                    thread { Tik.fetchBitmap(hit.thumb)?.let { b -> runOnUiThread { img.setImageBitmap(b) } } }
+                }
+            }
+        }
+    }
+
     private fun playlistSheet(k: String, height: Int, u: String, pl: Tik.Playlist) {
         val word = if (k == "audio") "songs" else "videos"
         val (dlg, box) = openSheet()
@@ -673,9 +760,40 @@ class MainActivity : Activity() {
         } else {
             pTitle.text = "That link didn't work"; pInfo.text = plain; pData.text = "no data used"
             btnGo.visibility = View.GONE
+            // OPEN IN TIK: the post may still play in a real browser; TIK catches the video while the person watches
+            if (code == "gate" || code == "private" || code == "other") {
+                val k = kind
+                goAction = { openWatch(u, k) }; btnGo.text = "Open in TIK ▶"; btnGo.visibility = View.VISIBLE
+            }
             Sound.play("failed", 0.8f); owo.react("failed")
-            failSheet(u, code, raw)
+            if (code == "gate") owoSay("it plays in a browser. let's watch it together!", true)   // not a bug for STAR: the button is the fix
+            else if (code == "age") owoSay("that one's for grown-ups in Instagram only 🙈", true)    // nothing to fix: the site's rule
+            else failSheet(u, code, raw)
         }
+    }
+
+    /** a link from the ball hit a "browsers only" wall: offer TIK's browser (nothing for STAR to fix) */
+    private fun gateSheet(u: String) {
+        val (dlg, box) = openSheet()
+        box.addView(hand("it only plays in a browser 🍿", 26f, Pal.ink))
+        box.addView(label(Tik.why("account authentication is required", u).second, 14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        box.addView(btn("Open in TIK ▶", Btn.RED) { dlg.dismiss(); openWatch(u, if (kind.isBlank()) "video" else kind) },
+            lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        box.addView(label("Not now", 15f, Pal.muted).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(4)); setOnClickListener { dlg.dismiss() } },
+            lin(MATCH, WRAP))
+        dlg.show()
+    }
+
+    private fun openWatch(u: String, k: String) {
+        @Suppress("DEPRECATION") startActivityForResult(Intent(this, WatchActivity::class.java).putExtra("url", u).putExtra("kind", k), REQ_WATCH)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(req, res, data)
+        // TIK's browser caught the video: check the link again (it now uses what was caught) so size + Download show as usual
+        if (req == REQ_WATCH && res == RESULT_OK) data?.getStringExtra("kind")?.let { k -> failOffered = ""; check(k, h) }
     }
 
     /** a link failed: let the person tell STAR what kind of link it was (the link itself only if they agree) */
@@ -683,6 +801,8 @@ class MainActivity : Activity() {
         if (failOffered == u || isFinishing || code == "net" || code == "engine" || code == "busy") return   // their own internet: nothing for STAR to fix
         failOffered = u
         if (code == "unsupported" && !Sites.added(this, u)) { addSiteSheet(u); return }
+        if (code == "gate") { gateSheet(u); return }
+        if (code == "age") return
         val (dlg, box) = openSheet()
         box.addView(hand("that link didn't work 😕", 26f, Pal.red))
         val whyText = if (code == "unsupported") "OWO gave this one everything it had, but this site keeps its videos locked away (or it's not a video page). Tell STAR, it may still get sorted."
@@ -992,7 +1112,7 @@ class MainActivity : Activity() {
         aboutSheet("OWO TIK", "grab it, keep it.",
             "Saves videos, songs (MP3 with cover) and pictures from a link in almost any app. Shows how much data it will use first, " +
                 "and can wait for free Wi-Fi.",
-            listOf("BUBBLE" to "Floating record on screen edge — tap for Video/Audio/Picture, drag to move, snaps to either edge"),
+            emptyList(),   // the BUBBLE explainer row was removed (STAR, 2026-12-18): the on/off row above says enough
             "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true,
             onTour = { tour() }, sound = true, extra = { bubbleBox }, extraStop = "the bubble" to
                 "A small record lives on the screen edge. Copy a link, tap it → Video / Audio / Picture. Long-press and drag to move it. Turn the ball on here.",

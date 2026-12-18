@@ -62,6 +62,11 @@ object Fonts {
 
 fun Context.dp(v: Float) = v * resources.displayMetrics.density
 fun Context.dpi(v: Number) = dp(v.toFloat()).roundToInt()
+/** [over] laid on [base] at strength [t] (0..1), solid result */
+fun blend(base: Int, over: Int, t: Float): Int {
+    fun ch(sh: Int) = (((base shr sh) and 0xFF) * (1 - t) + ((over shr sh) and 0xFF) * t).roundToInt() and 0xFF
+    return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+}
 fun alpha(c: Int, a: Float) = (c and 0x00FFFFFF) or ((a * 255).roundToInt() shl 24)
 fun shape(color: Int, radius: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
     setColor(color); cornerRadius = radius; if (stroke > 0) setStroke(stroke, strokeColor)
@@ -160,8 +165,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
         extraStop?.let { (t, b) -> stops += Stop(t, b, { listOf(v) }) } } }
     box.addView(View(this), lin(1, dpi(14)))
     val details = ArrayList<View>()
-    val all = listOf("PART OF" to "The OWO apps") + rows +
-        listOf("FONTS" to "Space Grotesk & Caveat (SIL Open Font Licence)")   // no SOURCE row: the code is private now
+    val all = listOf("PART OF" to "The OWO apps") + rows   // FONTS row removed (STAR, 2026-12-18); the OFL licences ship inside the app's assets
     for ((k, v) in all) {
         box.addView(View(this).apply { setBackgroundColor(Pal.line) }, lin(MATCH, dpi(1)))
         val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(11), 0, dpi(11)) }

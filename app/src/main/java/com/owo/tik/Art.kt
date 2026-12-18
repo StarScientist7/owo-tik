@@ -41,6 +41,18 @@ class MediaArt(ctx: Context, kind: String) : View(ctx) {
     fun undeveloped() { develop = 0f; invalidate() }
 
     private fun d(v: Float) = context.dp(v)
+    /** DJ OWO (TIK's mascot in his headphones), drawn once per size, for film frames with no picture yet */
+    private var djBmp: Bitmap? = null
+    private fun dj(px: Int): Bitmap? {
+        if (px < 8) return null
+        djBmp?.takeIf { it.height == px }?.let { return it }
+        return try {
+            val v = Owo(context, portrait = true)
+            val spec = MeasureSpec.makeMeasureSpec(px, MeasureSpec.EXACTLY)
+            v.measure(spec, spec); v.layout(0, 0, px, px)
+            Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)); djBmp = it }
+        } catch (_: Throwable) { null }
+    }
 
     override fun onDraw(c: Canvas) {
         val now = SystemClock.uptimeMillis()
@@ -91,7 +103,10 @@ class MediaArt(ctx: Context, kind: String) : View(ctx) {
             r.set(fx, fy, fx + fw, fy + fh)
             val b = bmp
             if (b != null) { p.alpha = if (i % 2 == 0) 255 else 225; crop(c, b, r, p); p.alpha = 255 }
-            else { p.color = 0xFF3A3A3A.toInt(); c.drawRect(r, p) }
+            else {   // no thumbnail yet: DJ OWO (headphones on) waits in each frame instead of an empty grey box
+                p.color = 0xFF2A2A2A.toInt(); c.drawRect(r, p)
+                dj((fh * 0.86f).toInt())?.let { o -> c.drawBitmap(o, r.centerX() - o.width / 2f, r.bottom - o.height - fh * 0.02f, p) }
+            }
             fx += fw + fg; i++
         }
         c.restore()

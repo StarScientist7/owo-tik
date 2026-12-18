@@ -7,9 +7,12 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.4"
+    const val FOR = "2.5"
     val ITEMS = listOf(
-        "OWO signs your videos" to "Saved videos now carry OWO's little mark in the corner, so friends see where they came from. Bring 5 friends to earn the Silver Pin and you can switch it off. OWO is very proud of this autograph.",
+        "Find songs by name" to "No link? Type the song's name, or a line you remember, and TIK finds it.",
+        "WhatsApp Status saver" to "Tap the green button under the tiles to keep the statuses you've already watched. No data needed.",
+        "Open in TIK" to "When a site blocks downloaders, TIK opens the page itself and grabs the video for you.",
+        "A livelier wait" to "One honest percentage, plus a few silly lines while you wait. OWO swears the hamster is real.",
         "Share it the OWO way" to "Sending OWO TIK to a friend? OWO DROP does it with zero data.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)

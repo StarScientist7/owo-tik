@@ -22,7 +22,9 @@ object Tik {
     const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36"
     @Volatile private var ready = false
 
+    private var app: Context? = null
     fun init(c: Context) = synchronized(this) {
+        app = c.applicationContext
         if (!ready) {
             YoutubeDL.getInstance().init(c.applicationContext)
             FFmpeg.getInstance().init(c.applicationContext)
@@ -321,6 +323,64 @@ object Tik {
     fun looksLikePlaylist(url: String) = PL_HINT.containsMatchIn(url)
     const val PL_MAX = 200
 
+    // ---------- SONG SEARCH: type a name, get the song (YouTube's search, titles only: a few KB) ----------
+    data class Hit(val url: String, val title: String, val who: String, val dur: Int, val thumb: String)
+    /** fast way first: YouTube's own search, as its website asks it (~1 s, ~30 KB); the engine only if that fails */
+    fun search(c: Context, q: String): List<Hit>? = try { quickSearch(q).takeIf { it.isNotEmpty() } } catch (e: Exception) { Log.w("OwoTik", "quick search", e); null }
+        ?: engineSearch(c, q)
+
+    private fun quickSearch(q: String): List<Hit> {
+        val body = JSONObject().put("context", JSONObject().put("client", JSONObject()
+                .put("clientName", "WEB").put("clientVersion", "2.20251201.01.00").put("hl", "en")))
+            .put("query", q.trim().take(120)).put("params", "EgIQAQ%3D%3D")          // videos only
+        val k = java.net.URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as java.net.HttpURLConnection
+        k.connectTimeout = 10_000; k.readTimeout = 15_000; k.requestMethod = "POST"; k.doOutput = true
+        k.setRequestProperty("Content-Type", "application/json")
+        k.outputStream.use { it.write(body.toString().toByteArray()) }
+        if (k.responseCode != 200) { k.disconnect(); throw java.io.IOException("search said ${k.responseCode}") }
+        val d = JSONObject(k.inputStream.bufferedReader().use { it.readText() }); k.disconnect()
+        val out = ArrayList<Hit>()
+        fun walk(o: Any?) {
+            if (out.size >= 8) return
+            when (o) {
+                is JSONObject -> {
+                    o.optJSONObject("videoRenderer")?.let { v ->
+                        val id = v.optString("videoId"); val len = v.optJSONObject("lengthText")?.optString("simpleText").orEmpty()
+                        val dur = len.split(':').mapNotNull { it.toIntOrNull() }.fold(0) { a, x -> a * 60 + x }
+                        val title = v.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+                        val who = v.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+                        if (id.length in 6..20 && dur > 0 && title.isNotBlank())
+                            out += Hit("https://www.youtube.com/watch?v=$id", title.replace('\n', ' '), who, dur, "https://i.ytimg.com/vi/$id/mqdefault.jpg")
+                        return
+                    }
+                    o.keys().forEach { walk(o.opt(it)) }
+                }
+                is org.json.JSONArray -> for (i in 0 until o.length()) walk(o.opt(i))
+            }
+        }
+        walk(d)
+        return out
+    }
+
+    private fun engineSearch(c: Context, q: String): List<Hit>? {
+        init(c)
+        val r = YoutubeDLRequest("ytsearch8:" + q.trim().take(120)).apply {
+            addOption("--flat-playlist"); addOption("-J"); addOption("--no-warnings"); addOption("--socket-timeout", "20")
+        }
+        val out = try { usingEngine { YoutubeDL.getInstance().execute(r).out } } catch (e: Exception) { Log.e("OwoTik", "search", e); return null }
+        val d = try { JSONObject(out.lineSequence().first { it.trimStart().startsWith("{") }) } catch (e: Exception) { return null }
+        val a = d.optJSONArray("entries") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val e = a.optJSONObject(i) ?: return@mapNotNull null
+            val id = e.optString("id").takeIf { it.length in 6..20 } ?: return@mapNotNull null
+            val dur = num(e, "duration")?.toInt() ?: 0
+            if (dur <= 0) return@mapNotNull null                         // lives and odd entries: not a song
+            Hit("https://www.youtube.com/watch?v=$id", e.optString("title").replace('\n', ' '),
+                (e.optString("channel").takeIf { it.isNotBlank() && it != "null" } ?: e.optString("uploader")).takeIf { it != "null" }.orEmpty(),
+                dur, "https://i.ytimg.com/vi/$id/mqdefault.jpg")
+        }
+    }
+
     fun playlist(c: Context, url: String): Playlist? {
         init(c)
         val r = YoutubeDLRequest(url).apply {
@@ -355,7 +415,11 @@ object Tik {
     // ---------- DATA PREVIEW: ask yt-dlp what it WOULD download (nothing is downloaded) ----------
     data class Probe(val bytes: Long?, val dur: Int, val height: Int?, val key: String, val title: String, val thumb: String = "", val err: String = "")
 
-    /** why a link failed, in plain words: (code, text). Codes: photos, private, unsupported, gone, net, geo, other */
+    /** "www.reddit.com/..." -> "Reddit" (for plain-words messages) */
+    fun siteName(url: String): String = Sites.host(url).substringBeforeLast('.').substringAfterLast('.')
+        .replaceFirstChar { it.uppercase() }.let { if (it.isBlank()) "This site" else it.replace("Youtube", "YouTube").replace("Youtu", "YouTube").replace("Tiktok", "TikTok") }
+
+    /** why a link failed, in plain words: (code, text). Codes: photos, private, gate, unsupported, gone, net, geo, other */
     fun why(raw: String, url: String): Pair<String, String> {
         val err = raw.lineSequence().lastOrNull { "ERROR:" in it }
         val m = (err ?: raw).lowercase(); val ig = "instagram" in m || "instagram.com" in url
@@ -363,8 +427,14 @@ object Tik {
             err == null && ("traceback" in m || "zipimport" in m || "importerror" in m) ->
                 "engine" to "TIK's downloader was mid-update. Tap again in a few seconds."
             ig && "no video formats" in m -> "photos" to "This post is photos, not a video 📸 Tap Picture for the cover photo. (Instagram keeps the rest for logged-in eyes only.)"
-            "empty media response" in m || "login" in m || "cookies" in m || "private" in m || "sign in" in m ->
-                "private" to "This one is private or needs a login. TIK can only save public posts."
+            ig && ("isn't available to everyone" in m || "not available to everyone" in m || "age-restricted" in m) ->
+                "age" to "Instagram only shows this one to signed-in adults in its own app 🔞, and it doesn't let other apps sign in. TIK can't reach it, sorry."
+            "private video" in m || "video is private" in m || "account is private" in m || "members-only" in m || "members only" in m ||
+                "isn't available to everyone" in m || "not available to everyone" in m ->
+                "private" to "This one is private: only some people can see it. If you're one of them, tap Open in TIK, sign in there if asked, and press play."
+            "account authentication is required" in m || "not a bot" in m || "unable to access the reddit api" in m || "403: blocked" in m || "empty media response" in m || "login" in m ||
+                "cookies" in m || "private" in m || "sign in" in m ->
+                "gate" to "${siteName(url)} only shows this to people in a browser, not to downloaders. Tap Open in TIK, press play, and TIK catches the video as you watch."
             "unsupported url" in m || "[generic]" in m -> "unsupported" to "TIK couldn't find a video on this page. If it's a site you use, tell STAR below and it may get added."
             "404" in m || "not found" in m || "unavailable" in m || "removed" in m || "does not exist" in m ->
                 "gone" to "This post is gone or unavailable. It may have been deleted."
@@ -400,7 +470,23 @@ object Tik {
 
     private fun num(o: JSONObject, k: String): Double? = (o.opt(k) as? Number)?.toDouble()?.takeIf { it > 0 }
 
-    private fun base(url: String, fast: Boolean = true) = opts(YoutubeDLRequest(url), url, fast)
+    private fun base(url: String, fast: Boolean = true) = opts(YoutubeDLRequest(unshare(url)), url, fast)
+
+    /** Reddit share links (/r/x/s/ID) aren't known to yt-dlp: it fetches them as a plain page, which Reddit blocks once a
+     *  sign-in is attached. TIK follows the redirect itself (no sign-in sent) and hands yt-dlp the real /comments/ post. */
+    private val unshared = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val SHARE = Regex("""^https?://(www\.|old\.|m\.)?reddit\.com/r/[^/]+/s/[A-Za-z0-9]+""", RegexOption.IGNORE_CASE)
+    fun unshare(url: String): String {
+        if (!SHARE.containsMatchIn(url)) return url
+        unshared[url]?.let { return it }
+        return try {
+            val k = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            k.instanceFollowRedirects = false; k.connectTimeout = 10_000; k.readTimeout = 10_000   // Android's own agent: Reddit 403s a bare "Mozilla/5.0"
+            val loc = k.getHeaderField("Location"); k.disconnect()
+            val real = loc?.substringBefore('?')?.takeIf { "/comments/" in it } ?: return url
+            unshared[url] = real; real
+        } catch (_: Exception) { url }
+    }
     private fun opts(r: YoutubeDLRequest, url: String, fast: Boolean = true) = r.apply {
         // a link with &list=... would otherwise download the WHOLE playlist (data!)
         addOption("--no-playlist"); addOption("--playlist-items", "1")
@@ -430,6 +516,8 @@ object Tik {
     /** yt-dlp first, always: an added site only goes through OWO's sniffer while yt-dlp says "unsupported",
      *  so the day a yt-dlp update learns the site, TIK quietly goes back to yt-dlp for it. */
     fun probe(c: Context, kind: String, h: Int, page: String): Probe? {
+        // OPEN IN TIK: the person just watched this page in TIK's browser and it caught the video: use that
+        if (kind != "picture") Sites.cached(page)?.let { return probeOne(c, kind, h, page, it) }
         val first = probeOne(c, kind, h, page, page)
         if (kind != "picture" && first != null && first.err.isNotBlank() && why(first.err, page).first == "unsupported" && Sites.added(c, page)) {
             val media = Sites.sniffNow(c, page, kind)
@@ -551,8 +639,14 @@ object Tik {
     fun download(c: Context, kind: String, h: Int, url: String, job: String,
                  keepPartial: Boolean = false, progress: (Float, String) -> Unit): List<Saved> {
         downloading.incrementAndGet()
-        try { return downloadNow(c, kind, h, url, job, keepPartial, progress) } finally { downloading.decrementAndGet() }
+        // ONE TOTAL %: when OWO's mark will be added, the download fills 0-60 % and the mark 60-100 % (never named on screen)
+        val split = if (kind == "video" && Mark.on(c)) 60f else 100f
+        val total: (Float, String) -> Unit = { p, line -> progress(if (p < 0) p else (p.coerceAtMost(100f) * split / 100f), line) }
+        markProgress.set(if (split < 100f) { f -> progress(split + (100f - split) * f.coerceIn(0f, 1f), "") } else null)
+        try { return downloadNow(c, kind, h, url, job, keepPartial, total) } finally { downloading.decrementAndGet(); markProgress.remove() }
     }
+    /** the mark's share of the total %, for the thread that's downloading */
+    private val markProgress = ThreadLocal<((Float) -> Unit)?>()
 
     private fun downloadNow(c: Context, kind: String, h: Int, url: String, job: String,
                             keepPartial: Boolean, progress: (Float, String) -> Unit): List<Saved> {
@@ -560,8 +654,8 @@ object Tik {
         val dir = File(c.cacheDir, "dl/$job").apply { mkdirs() }
         var keep = false
         // ADD A SITE: an added site downloads the media OWO's sniffer caught; the file is named after the page
-        val media = if (kind == "picture" || !Sites.added(c, url)) url
-            else Sites.cached(url) ?: run { probe(c, kind, h, url); Sites.cached(url) ?: url }   // the ball skips the preview: decide here
+        val media = if (kind == "picture") url else Sites.cached(url)          // caught by OPEN IN TIK or an added site's sniffer
+            ?: if (!Sites.added(c, url)) url else run { probe(c, kind, h, url); Sites.cached(url) ?: url }   // the ball skips the preview: decide here
         val sniffName = if (media == url) null else
             (Sites.titleFor(url) ?: Sites.host(url)).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().take(80).ifBlank { Sites.host(url) } + ".%(ext)s"
         val info = if (kind == "picture") null else freshInfo(c, media)
@@ -737,8 +831,9 @@ object Tik {
         return if (rest.trimStart().startsWith(who, ignoreCase = true)) rest.trimStart() else name
     }
 
-    private fun publish(c: Context, f0: File, kind: String): Saved {
-        val f = if ((MimeTypeMap.getSingleton().getMimeTypeFromExtension(f0.extension.lowercase()) ?: "").startsWith("video/")) Mark.apply(c, f0) else f0   // OWO's corner mark, quietly
+    fun publish(c: Context, f0: File, kind: String): Saved {
+        val f = if ((MimeTypeMap.getSingleton().getMimeTypeFromExtension(f0.extension.lowercase()) ?: "").startsWith("video/"))
+            Mark.apply(c, f0) { markProgress.get()?.invoke(it) } else f0   // OWO's corner mark, quietly
         val ext = f.extension.lowercase()
         val display = tidyName(f.name)
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
