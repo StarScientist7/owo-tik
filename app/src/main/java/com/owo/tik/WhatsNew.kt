@@ -7,13 +7,13 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.5"
+    const val FOR = "2.6"
     val ITEMS = listOf(
-        "Find songs by name" to "No link? Type the song's name, or a line you remember, and TIK finds it.",
-        "WhatsApp Status saver" to "Tap the green button under the tiles to keep the statuses you've already watched. No data needed.",
-        "Open in TIK" to "When a site blocks downloaders, TIK opens the page itself and grabs the video for you.",
-        "A livelier wait" to "One honest percentage, plus a few silly lines while you wait. OWO swears the hamster is real.",
-        "Share it the OWO way" to "Sending OWO TIK to a friend? OWO DROP does it with zero data.")
+        "Listen before you download" to "Found a song by name? Tap ▶ on its picture to hear or watch it first.",
+        "OWO dances to your song" to "Lively song, somersaults. Sad song, he sways with his eyes closed. He's been through things.",
+        "Much faster saving" to "Most videos are ready in a fraction of the time. More scrolling, less waiting.",
+        "Downloads that don't give up" to "Wi-Fi dropped for a moment? TIK carries on from where it stopped.",
+        "Look first, then repost" to "Tap a WhatsApp status to see it full screen, then save it or repost it.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

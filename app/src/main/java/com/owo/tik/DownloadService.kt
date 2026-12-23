@@ -145,7 +145,7 @@ object Bus {
     @Volatile var thumb: android.graphics.Bitmap? = null
     @Volatile var lastP = -1f; @Volatile var lastInfo = ""; @Volatile var lastTitle = ""
     private val main = Handler(Looper.getMainLooper())
-    private val rx = Regex("""at\s+(\S+/s)(?:.*ETA\s+(\S+))?""")
+    private val rx = Regex("""at\s+([\d.]+\s*[KMG]?i?B/s)(?:.*ETA\s+(\S+))?""")   // "1.41MiB/s" (yt-dlp) and "1.2 MB/s" (TIK's own fast way)
     fun post(s: String) { last = s; active = false; main.post { listener?.invoke(s) } }
     /** yt-dlp update news: kept in [last] so a rotated/reopened screen still shows it */
     @Volatile var engine: ((String) -> Unit)? = null

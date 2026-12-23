@@ -26,9 +26,14 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 
 - **Share → OWO TIK** from TikTok, YouTube or any app; clipboard links fill in automatically
 - **Video** up to 1080p MP4 (H.264 + AAC, plays everywhere) · **Audio** MP3 with cover art and tags · **Picture** at original quality
+- **Song search:** type a name instead of pasting a link
+- **Listen or watch first:** tap ▶ on a search result to preview it before you download. On mobile data, TIK asks first
+- **OWO dances to the song** in the preview: somersaults for a lively one, a slow sway for a sad one
+- **WhatsApp Status saver:** see a status full screen, save it, or repost it
 - **Data preview** before every download, with step-down quality
 - **"You already downloaded this"** warning, even when the link looks different (`youtu.be`, `?si=` tracking, Shorts…)
 - **Unmetered-Wi-Fi queue**: uses Android's JobScheduler; half-finished downloads resume instead of starting over
+- **Short Wi-Fi drops** don't ruin a download: it carries on from where it stopped
 - Live progress with speed and ETA, runs in the background, with **Open** when done
 - Saves to `Movies/`, `Music/`, `Pictures/` → `OWO TIK`, so your gallery and music player see the files
 - **A media lab look:** video is a **film strip** that rolls while it downloads, audio is a **vinyl record** that spins with its cover art while the tonearm glides inward, and a picture is a **Polaroid** that develops from grey to colour

@@ -3,5 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:networkSecurityConfig="@xml/net_debug">
         <receiver android:name="com.owo.tik.WidgetPreview" android:exported="true" />
+            <!-- test copy only: runs the watermark on a file without opening TIK on the screen -->
+        <service android:name="com.owo.tik.BenchService" android:exported="true" android:permission="android.permission.DUMP" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

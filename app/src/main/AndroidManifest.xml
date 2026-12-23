@@ -17,6 +17,9 @@
         <package android:name="com.owo.volt" />
         <package android:name="com.owo.planner" />
         <package android:name="com.owo.sentinel" />
+        <!-- Status saver: without these Android hides WhatsApp from TIK -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
     </queries>
 
     <application android:name=".OwoApp"

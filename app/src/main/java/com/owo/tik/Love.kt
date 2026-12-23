@@ -235,10 +235,14 @@ object Love {
     }
     private fun anyUnsent(c: Context) = try { days(c) { j -> j.keys().asSequence().any { unsent(j.getJSONObject(it)) } } } catch (_: Exception) { false }
 
-    /** the first time ever: join the all-time list */
+    /** Google's test phones (Play Protect scanning sideloads): same rule as owo-stats.py is_robot().
+     *  TIK is never on Play, so "installed by the Play Store" can only be a robot. */
+    private fun robot(c: Context) = model() == "OnePlus8Pro" || installedBy(c) == "com.android.vending"
+
+    /** the first time ever: join the all-time list (robots don't: their day rows still go, so the dashboard can show them apart) */
     private fun join(c: Context) {
         val p = prefs(c)
-        if (!p.getBoolean("counted", false)) {
+        if (!p.getBoolean("counted", false) && !robot(c)) {
             val (code, _) = http("PUT", node("users/$uid"), NOW)
             if (code == 200 || code == 401) p.edit().putBoolean("counted", true).apply()   // 401 = already there
         }

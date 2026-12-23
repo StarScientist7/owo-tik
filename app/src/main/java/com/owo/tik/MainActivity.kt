@@ -87,6 +87,7 @@ class FlashTitle(c: Context) : TextView(c) {
 }
 
 class MainActivity : Activity() {
+    companion object { @Volatile var onScreen = false }
     private lateinit var link: EditText
     private lateinit var net: TextView
     private lateinit var status: TextView
@@ -123,6 +124,8 @@ class MainActivity : Activity() {
     private var funAt = 0L; private var funIdx = -1
     private lateinit var gSlow: TextView
     private var slowSince = 0L
+    // speed + time left (STAR, 2026-12-23: they're back). ETA from the TOTAL % (so it covers the mark too), speed from the engine's line
+    private var etaT0 = 0L; private var etaP0 = 0f; private var etaShown = 0L; private var lastBps = 0.0; private var bpsAt = 0L; private var lastExtra = ""
     private lateinit var gFill: View
     private lateinit var btnOpen: TextView
     // shelf
@@ -381,6 +384,10 @@ class MainActivity : Activity() {
         if (!BuildConfig.DEBUG) return
         val a = i?.getStringExtra("owo_act") ?: return
         i.removeExtra("owo_act")
+        if (a == "cancel") { java.io.File(cacheDir, "dl").list()?.forEach { startService(Intent(this, DownloadService::class.java).setAction(DownloadService.ACTION_CANCEL).putExtra("job", it)) }; return }
+        if (a.startsWith("slow:")) { Preview.testDelay = a.removePrefix("slow:").toLong(); return }
+        if (a.startsWith("hear:")) { val u = a.removePrefix("hear:"); look?.close(); look = Preview(this, "audio", Tik.Hit(u, u.substringAfterLast('/').substringBeforeLast('.'), "test", 90, ""), null) { look = null }.also { it.open() }; return }
+        if (a.startsWith("dl:")) { val (_, k, u) = a.split(":", limit = 3); Bus.kind = k; DownloadService.start(this, k, if (k == "video") Tik.BEST else 0, u, u, Tik.urlKey(u)); return }     // timing tests
         if (a == "memories" && thumbs.size() == 0) thumbs.put("test", Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).also {
             val cv = Canvas(it); cv.drawColor(Pal.red); val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Pal.gold }
             cv.drawCircle(110f, 45f, 28f, pp); pp.color = 0xFF2E9E5B.toInt(); cv.drawRect(0f, 85f, 160f, 120f, pp) })
@@ -403,7 +410,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         owoTest(intent)
         lastTouch = System.currentTimeMillis(); factsToday = 0; owo.removeCallbacks(idle); owo.postDelayed(idle, 5_000)
-        super.onResume()
+        super.onResume(); look?.back(); onScreen = true; Engine.warmUp(this)
         Nudge.opened(this)          // DAILY NUDGE: opened today = no note tonight; books the next evening
         if (BubbleService.wanted(this)) BubbleCmd.start(this)
         Updater.resume(this); Love.onReply = { replySheet(it) }; Love.resume(this)
@@ -437,7 +444,8 @@ class MainActivity : Activity() {
         Tik.autoUpdate(this)
     }
 
-    override fun onPause() { owo.removeCallbacks(idle); Love.onReply = null; Love.pause(this); Bus.listener = null; Bus.onProgress = null; Bus.engine = null; Widgets.refresh(this); super.onPause() }
+    override fun onPause() { owo.removeCallbacks(idle); Love.onReply = null; Love.pause(this); Bus.listener = null; Bus.onProgress = null; Bus.engine = null; Widgets.refresh(this); look?.pause(); onScreen = false; Engine.rest(); super.onPause() }
+    override fun onDestroy() { look?.close(); look = null; super.onDestroy() }
 
 
     /** Android only lets apps read the clipboard while focused */
@@ -469,16 +477,39 @@ class MainActivity : Activity() {
         gTitle.text = t
         gFill.scaleX = (p.coerceAtLeast(0f) / 100f)
         val verb = when (Bus.kind) { "audio" -> "Spinning up"; "picture" -> "Developing"; else -> "Rolling" }
-        gInfo.text = if (p < 0) "$verb…" else "%.0f%%".format(p)          // just the total: no speed, no stage names
+        gInfo.text = if (p < 0) "$verb…" else "%.0f%%".format(p) + speedEta(p, info)   // total % · speed · time left (no stage names)
         funLine()
         slowNote(info)
     }
 
+    /** bytes per second from a progress line: yt-dlp says "at 1.23MiB/s", our own fast path "at 1.2 MB/s" */
+    private fun bpsOf(info: String): Double? {
+        val m = Regex("""([\d.]+)\s*(GiB|MiB|KiB|GB|MB|KB|B)/s""").find(info) ?: return null
+        val n = m.groupValues[1].toDoubleOrNull() ?: return null
+        return n * when (m.groupValues[2].replace("i", "")) { "GB" -> 1073741824.0; "MB" -> 1048576.0; "KB" -> 1024.0; else -> 1.0 }
+    }
+
+    /** " · 1.2 MB/s · 0:35 left", refreshed at most once a second so it doesn't flicker */
+    private fun speedEta(p: Float, info: String): String {
+        val now = System.currentTimeMillis()
+        if (p < 0 || etaT0 == 0L || p < etaP0) { etaT0 = now; etaP0 = p.coerceAtLeast(0f); etaShown = 0L; lastBps = 0.0; bpsAt = 0L; lastExtra = ""; return "" }
+        bpsOf(info)?.let { lastBps = it; bpsAt = now }
+        if (now - etaShown < 1000) return lastExtra
+        etaShown = now
+        val parts = mutableListOf<String>()
+        if (lastBps > 0 && now - bpsAt < 2500) parts += Tik.fmtSize(lastBps.toLong()) + "/s"         // no fresh speed (e.g. adding the mark): hide it
+        val secs = (now - etaT0) / 1000.0; val done = p - etaP0
+        if (secs >= 3 && done >= 1f && p < 100f) {
+            val left = ((100f - p) / (done / secs)).toInt()
+            parts += if (left >= 3600) "over an hour left" else if (left < 5) "almost done" else Tik.fmtTime(left) + " left"
+        }
+        lastExtra = if (parts.isEmpty()) "" else " · " + parts.joinToString(" · ")
+        return lastExtra
+    }
+
     /** under 100 KB/s for 8 seconds in a row -> show the note; it goes away when speed recovers */
     private fun slowNote(info: String) {
-        val m = Regex("""([\d.]+)\s*(GB|MB|KB|B)/s""").find(info)
-        val bps = m?.let { val n = it.groupValues[1].toDoubleOrNull() ?: return@let null
-            n * when (it.groupValues[2]) { "GB" -> 1073741824.0; "MB" -> 1048576.0; "KB" -> 1024.0; else -> 1.0 } }
+        val bps = bpsOf(info)
         val now = System.currentTimeMillis()
         if (bps == null) return                       // no speed yet (starting / finishing): leave as is
         if (bps < 100 * 1024) { if (slowSince == 0L) slowSince = now } else slowSince = 0L
@@ -501,7 +532,7 @@ class MainActivity : Activity() {
 
     private fun endProgress(s: String) {
         gFun.visibility = View.GONE
-        slowSince = 0L; gSlow.visibility = View.GONE
+        slowSince = 0L; gSlow.visibility = View.GONE; etaT0 = 0L
         dot.live = false; owo.busy(false)
         if (prog.visibility != View.VISIBLE) return
         val ok = s.startsWith("✅")
@@ -625,12 +656,37 @@ class MainActivity : Activity() {
     }
 
     /** a playlist: pick which ones, see the total size first, then grab them now or queue them for free Wi-Fi */
+    /** PREVIEW playing over the search results, if any */
+    private var look: Preview? = null
+    /** hear / watch a result before downloading it. Costs data, so mobile data asks first (once per search); Wi-Fi just plays */
+    private fun peekAt(hit: Tik.Hit, k: String, cover: Bitmap?, asked: Boolean, onYes: () -> Unit, picked: (Tik.Peek?) -> Unit) {
+        if (Tik.isMetered(this) && !asked) {
+            ask("Preview uses data", "You're on mobile data. A preview takes about ${if (k == "audio") "1 MB" else "5 MB"} a minute, and only for the part you play.",
+                "Play it", "Not now") { onYes(); peekAt(hit, k, cover, true, onYes, picked) }
+            return
+        }
+        look?.close(); Tour.used(this, "preview")
+        look = Preview(this, k, hit, cover) { look = null; picked(it) }.also { it.open() }
+    }
+
+    /** Download tapped under a preview: the details are here already, so it starts at once */
+    private fun getPeeked(hit: Tik.Hit, k: String, p: Tik.Peek) {
+        kind = k; h = if (k == "video") Tik.BEST else 0; url = hit.url; title = p.probe.title; key = p.probe.key.ifBlank { Tik.urlKey(hit.url) }
+        val before = Tik.already(this, k, key)
+        if (before == null) go()
+        else ask("Already on your shelf", "You got this $k on $before\n\nDownload it again anyway?", "Download again", "Skip",
+            onNo = { cancelChoice("Skipped.") }) { go() }
+    }
+
     /** SONG SEARCH: the top YouTube matches for what was typed; tap one = the usual preview (size first, then Download) */
     private fun searchSheet(q: String, k: String) {
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(link.windowToken, 0)
+        // let go of the box too, or the keyboard comes back when the sheet closes and hides the progress card
+        (link.parent as View).run { isFocusableInTouchMode = true; requestFocus() }
         val (dlg, box) = openSheet()
         box.addView(hand(if (k == "audio") "finding that song 🎧" else "finding that video 🎬", 26f, Pal.red))
         box.addView(label("“${q.take(60)}”", 14f, Pal.muted), lin(MATCH, WRAP).apply { topMargin = dpi(2) })
+        var dataAsked = false
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val wait = Owo(this, portrait = true)
         list.addView(wait, lin(dpi(64), dpi(64)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dpi(16) })
@@ -648,21 +704,34 @@ class MainActivity : Activity() {
                         14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
                     return@runOnUiThread
                 }
-                list.addView(caps("tap the one you mean"), lin(MATCH, WRAP).apply { topMargin = dpi(14); bottomMargin = dpi(4) })
+                list.addView(caps("▶ to preview  ·  tap the name to get it"), lin(MATCH, WRAP).apply { topMargin = dpi(14); bottomMargin = dpi(4) })
                 hits.forEach { hit ->
                     val row = LinearLayout(this).apply {
                         gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8), dpi(8), dpi(12), dpi(8))
                         background = ripple(shape(alpha(Pal.ink, 0.05f), dp(14f)), dp(14f))
                     }
                     val img = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = shape(Pal.card, dp(8f)); clipToOutline = true }
-                    row.addView(img, lin(dpi(84), dpi(48)).apply { rightMargin = dpi(12) })
+                    var cover: Bitmap? = null
+                    val pic = FrameLayout(this).apply {
+                        addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+                        addView(label("▶", 13f, Color.WHITE, Fonts.bold).apply { gravity = Gravity.CENTER; background = shape(alpha(Color.BLACK, 0.55f), dp(14f)) },
+                            FrameLayout.LayoutParams(dpi(28), dpi(28), Gravity.CENTER))
+                        contentDescription = "Preview ${hit.title}"
+                        setOnClickListener { v -> tap(v)
+                            peekAt(hit, k, cover, dataAsked, { dataAsked = true }) { p ->
+                                dlg.dismiss()
+                                previewThumb = cover
+                                if (p != null) getPeeked(hit, k, p) else { link.setText(hit.url); plChecked = hit.url; check(k, if (k == "video") Tik.BEST else 0) }
+                            } }
+                    }
+                    row.addView(pic, lin(dpi(84), dpi(48)).apply { rightMargin = dpi(12) })
                     val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     t.addView(label(hit.title, 14.5f, Pal.ink, Fonts.medium).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
                     t.addView(label(listOf(hit.who, "%d:%02d".format(hit.dur / 60, hit.dur % 60)).filter { it.isNotBlank() }.joinToString("  ·  "), 12f, Pal.muted).apply { maxLines = 1 })
                     row.addView(t, lin(0, WRAP, 1f))
                     row.setOnClickListener { tap(it); dlg.dismiss(); link.setText(hit.url); plChecked = hit.url; check(k, if (k == "video") Tik.BEST else 0) }
                     list.addView(row, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
-                    thread { Tik.fetchBitmap(hit.thumb)?.let { b -> runOnUiThread { img.setImageBitmap(b) } } }
+                    thread { Tik.fetchBitmap(hit.thumb)?.let { b -> runOnUiThread { cover = b; img.setImageBitmap(b) } } }
                 }
             }
         }

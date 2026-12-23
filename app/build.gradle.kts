@@ -18,8 +18,8 @@ android {
         applicationId = "com.owo.tik"
         minSdk = 29
         targetSdk = 34
-        versionCode = 21
-        versionName = "2.5"
+        versionCode = 22
+        versionName = "2.6"
     }
     // one small APK per phone type; install the one matching `adb shell getprop ro.product.cpu.abi`
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a"); isUniversalApk = false } }
@@ -55,4 +55,6 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.4.1")
     implementation("androidx.media3:media3-effect:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
+    // preview player (already inside the APK: the Transformer brings it along)
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
 }

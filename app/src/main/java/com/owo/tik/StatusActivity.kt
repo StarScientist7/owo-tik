@@ -35,7 +35,7 @@ class StatusActivity : Activity() {
         App("WhatsApp", "com.whatsapp", "Android/media/com.whatsapp/WhatsApp/Media/.Statuses"),
         App("WhatsApp Business", "com.whatsapp.w4b", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses"),
     )
-    data class Item(val uri: Uri, val name: String, val video: Boolean, val time: Long)
+    data class Item(val uri: Uri, val name: String, val video: Boolean, val time: Long, val pkg: String = "com.whatsapp")
 
     private val main = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(3)
@@ -122,7 +122,7 @@ class StatusActivity : Activity() {
         body.addView(content, lin(MATCH, WRAP))
         content.addView(hand("loading…", 18f, Pal.muted).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
         pool.execute {
-            val all = open.flatMap { (_, tree) -> list(tree) }.sortedByDescending { it.time }
+            val all = open.flatMap { (a, tree) -> list(tree, a.pkg) }.sortedByDescending { it.time }
             main.post { if (!isFinishing) { this.all = all; render() } }
         }
     }
@@ -137,7 +137,7 @@ class StatusActivity : Activity() {
         addView(btn("Allow ${a.name}", Btn.RED) { ask(a) }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
     }
 
-    private fun list(tree: Uri): List<Item> = try {
+    private fun list(tree: Uri, pkg: String): List<Item> = try {
         val kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val out = ArrayList<Item>()
         contentResolver.query(kids, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -147,7 +147,7 @@ class StatusActivity : Activity() {
                 val ext = name.substringAfterLast('.', "").lowercase()
                 val video = ext in setOf("mp4", "3gp", "mkv", "webm")
                 if (!video && ext !in setOf("jpg", "jpeg", "png", "webp")) continue
-                out += Item(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, video, c.getLong(2))
+                out += Item(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, video, c.getLong(2), pkg)
             }
         }
         out
@@ -182,7 +182,7 @@ class StatusActivity : Activity() {
         }
         val done = prefs().getStringSet("saved", emptySet())!!
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(caps("${all.size} you've watched · tap to pick"), lin(0, WRAP, 1f))
+        top.addView(caps("${all.size} you've watched · tap to look, ◯ to pick"), lin(0, WRAP, 1f))
         top.addView(label("Pick all", 14f, Pal.red, Fonts.medium).apply {
             setPadding(dpi(8), dpi(6), 0, dpi(6))
             setOnClickListener { if (picked.size == items.size) picked.clear() else picked.addAll(items); refreshTicks(); bindSave() }
@@ -201,9 +201,14 @@ class StatusActivity : Activity() {
             if (it.name in done) f.addView(label("saved", 11f, android.graphics.Color.WHITE, Fonts.bold).apply {
                 background = shape(alpha(android.graphics.Color.BLACK, 0.55f), dp(8f)); setPadding(dpi(6), dpi(2), dpi(6), dpi(2))
             }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(dpi(6), dpi(6), 0, 0) })
+            val toggle = { if (!saving) { if (!picked.remove(it)) picked += it; refreshTicks(); bindSave() } }
             f.addView(label("", 15f, android.graphics.Color.WHITE, Fonts.bold).apply { gravity = Gravity.CENTER; tag = "tick" },
                 FrameLayout.LayoutParams(dpi(28), dpi(28), Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(6), dpi(6), 0) })
-            f.setOnClickListener { _ -> if (saving) return@setOnClickListener; if (!picked.remove(it)) picked += it; refreshTicks(); bindSave() }
+            // a bigger invisible pad over the tick circle: easy to hit with a thumb
+            f.addView(View(this).apply { setOnClickListener { toggle() }; contentDescription = "Pick" },
+                FrameLayout.LayoutParams(dpi(48), dpi(48), Gravity.TOP or Gravity.END))
+            // tap = look at it first (STAR: preview before saving). While picking, taps keep picking, like the gallery
+            f.setOnClickListener { _ -> if (saving) return@setOnClickListener; if (picked.isNotEmpty()) toggle() else preview(it) }
             g.addView(f, GridLayout.LayoutParams().apply {
                 width = cell; height = (cell * 1.5f).toInt()
                 setMargins(if (i % cols == 0) 0 else dpi(6), if (i < cols) 0 else dpi(6), 0, 0)
@@ -235,10 +240,7 @@ class StatusActivity : Activity() {
             if (video) f.addView(label("▶", 14f, android.graphics.Color.WHITE, Fonts.bold).apply {
                 setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK); setPadding(dpi(8), dpi(6), dpi(8), dpi(6))
             }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
-            f.setOnClickListener {
-                try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, if (video) "video/*" else "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-                catch (_: Exception) {}
-            }
+            f.setOnClickListener { showPreview(uri, video, null) { uri } }
             g.addView(f, GridLayout.LayoutParams().apply {
                 width = cell; height = (cell * 1.5f).toInt()
                 setMargins(if (i % cols == 0) 0 else dpi(6), if (i < cols) 0 else dpi(6), 0, 0)
@@ -319,7 +321,10 @@ class StatusActivity : Activity() {
     }
 
     /** copy out of WhatsApp's folder, then the usual TIK save (videos get OWO's mark until it's unlocked) */
-    private fun save(c: Context, it: Item): Boolean = try {
+    private fun save(c: Context, it: Item): Boolean = saveUri(c, it) != null
+
+    /** the saved copy's link (null = it failed). Already saved before? reuse TIK's copy instead of saving twice */
+    private fun saveUri(c: Context, it: Item): Uri? = savedCopy(it) ?: try {
         val stamp = java.text.SimpleDateFormat("d MMM yyyy HH.mm", java.util.Locale.US).format(java.util.Date(it.time))
         val ext = it.name.substringAfterLast('.', if (it.video) "mp4" else "jpg").lowercase()
         val dir = File(c.cacheDir, "status").apply { mkdirs() }
@@ -331,8 +336,94 @@ class StatusActivity : Activity() {
         Tik.labAdd(c, kind, saved.uri, waited = false)
         Tik.addHistory(c, kind, "status:${it.name}", "WhatsApp Status · $stamp", saved.uri)
         prefs().edit().putStringSet("saved", prefs().getStringSet("saved", emptySet())!! + it.name).apply()
-        true
-    } catch (e: Exception) { android.util.Log.w("OwoTik", "status save failed", e); false }
+        saved.uri
+    } catch (e: Exception) { android.util.Log.w("OwoTik", "status save failed", e); null }
+
+    private fun savedCopy(it: Item): Uri? = Tik.history(this).asReversed().firstOrNull { r -> r.getOrNull(2) == "status:${it.name}" }
+        ?.let { r -> Tik.savedUri(this, r)?.takeIf { u -> u.isNotEmpty() }?.let { u -> Uri.parse(u) } }
+
+    // ---------- look first, then save or repost ----------
+    private fun preview(it: Item) = showPreview(it.uri, it.video, it) { saveUri(applicationContext, it) }
+
+    /** full-screen look at one status. item = still in WhatsApp's folder (Save shown); null = TIK's own copy (Saved tab).
+     *  copy() runs off the main thread and returns TIK's saved copy (saving it first if needed) */
+    private fun showPreview(src: Uri, video: Boolean, item: Item?, copy: () -> Uri?) {
+        val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        var player: android.widget.VideoView? = null
+        if (video) {
+            val v = android.widget.VideoView(this)
+            v.setOnPreparedListener { mp -> mp.isLooping = true; mp.setVolume(0f, 0f); v.tag = mp; v.start() }
+            v.setOnErrorListener { _, _, _ -> true }
+            v.setVideoURI(src); player = v
+            root.addView(v, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
+            root.addView(label("🔇 tap for sound", 13f, android.graphics.Color.WHITE, Fonts.medium).apply {
+                setPadding(dpi(12), dpi(8), dpi(12), dpi(8)); background = shape(alpha(android.graphics.Color.BLACK, 0.5f), dp(16f))
+                setOnClickListener { val mp = v.tag as? android.media.MediaPlayer ?: return@setOnClickListener
+                    val on = text.startsWith("🔇"); try { mp.setVolume(if (on) 1f else 0f, if (on) 1f else 0f) } catch (_: Exception) {}
+                    text = if (on) "🔊 sound on" else "🔇 tap for sound" }
+            }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(14), dpi(14), 0) })
+        } else {
+            val img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            root.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+            val w = resources.displayMetrics.widthPixels
+            pool.execute {
+                val b = try {
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(src)?.use { st -> BitmapFactory.decodeStream(st, null, o) }
+                    var k = 1; while (o.outWidth / (k * 2) >= w) k *= 2
+                    contentResolver.openInputStream(src)?.use { st -> BitmapFactory.decodeStream(st, null, BitmapFactory.Options().apply { inSampleSize = k }) }
+                } catch (_: Throwable) { null }
+                main.post { if (b != null && dlg.isShowing) img.setImageBitmap(b) }
+            }
+        }
+        root.addView(label("✕", 24f, android.graphics.Color.WHITE, Fonts.bold).apply {
+            setShadowLayer(8f, 0f, 0f, android.graphics.Color.BLACK); setPadding(dpi(18), dpi(12), dpi(18), dpi(12))
+            contentDescription = "Close"; setOnClickListener { dlg.dismiss() }
+        }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+        val note = hand("", 18f, android.graphics.Color.WHITE).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 0f, android.graphics.Color.BLACK) }
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dpi(16), dpi(10), dpi(16), dpi(22)) }
+        var busy = false
+        fun work(start: String, then: (Uri) -> Unit) {
+            if (busy) return; busy = true; note.text = start
+            Thread {
+                val u = copy()
+                main.post {
+                    busy = false
+                    if (u == null) { note.text = "couldn't save that one 😕"; Sound.play("failed", 0.6f) } else then(u)
+                }
+            }.start()
+        }
+        if (item != null) {
+            val already = item.name in prefs().getStringSet("saved", emptySet())!!
+            row.addView(btn(if (already) "Saved ✓" else "Save", Btn.OUTLINE) {
+                work("saving…") { note.text = "saved! it's in your gallery 🎉"; Sound.play("saved", 0.6f); main.postDelayed({ if (!isFinishing && !saving) show() }, 1200) }
+            }.apply { setTextColor(android.graphics.Color.WHITE) }, lin(0, WRAP, 1f).apply { marginEnd = dpi(10) })
+        }
+        row.addView(btn("Repost to Status ↗", Btn.RED) {
+            work(if (item != null) "getting it ready…" else "opening WhatsApp…") { u -> note.text = ""; repost(u, video, item?.pkg) }
+        }, lin(0, WRAP, 1.4f))
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bottom.addView(note, lin(MATCH, WRAP))
+        bottom.addView(row, lin(MATCH, WRAP))
+        root.addView(bottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        dlg.setContentView(root)
+        dlg.setOnDismissListener { try { player?.stopPlayback() } catch (_: Exception) {} }
+        dlg.show()
+    }
+
+    /** hand TIK's copy (with OWO's mark on videos) to WhatsApp's share screen: "My status" sits at the top there.
+     *  WhatsApp lets no other app open its status editor directly, so this is one tap away, not zero. */
+    private fun repost(u: Uri, video: Boolean, pkg0: String?) {
+        val pkg = (pkg0 ?: "com.whatsapp").takeIf { installed(it) } ?: apps.map { it.pkg }.firstOrNull { installed(it) }
+        val send = Intent(Intent.ACTION_SEND).setType(if (video) "video/*" else "image/*")
+            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            if (pkg != null) startActivity(Intent(send).setPackage(pkg)) else startActivity(Intent.createChooser(send, "Repost"))
+            android.widget.Toast.makeText(this, "Tap \"My status\" at the top ✓", android.widget.Toast.LENGTH_LONG).show()
+            Tour.used(this, "repost")
+        } catch (_: Exception) { startActivity(Intent.createChooser(send, "Repost")) }
+    }
 
     override fun onDestroy() { pool.shutdownNow(); super.onDestroy() }
 }
