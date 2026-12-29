@@ -182,7 +182,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     box.addView(label(blurb, 14.5f, alpha(Pal.ink, 0.8f)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) },
         lin(MATCH, WRAP).apply { topMargin = dpi(12) })
     if (love) loveCard(dlg).let { v -> box.addView(v, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
-        stops += Stop("the love tracker", "How many phones are using $name right now, and how many have ever opened it. Just counts, never names.", { listOf(v) }) }
+        stops += Stop("the love tracker", "How many phones and computers are using $name right now, and how many have ever opened it. Just counts, never names.", { listOf(v) }) }
     extra?.let { e -> e().let { v -> box.addView(v, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
         extraStop?.let { (t, b) -> stops += Stop(t, b, { listOf(v) }) } } }
     box.addView(View(this), lin(1, dpi(14)))
@@ -243,7 +243,7 @@ fun Activity.aboutSheet(name: String, tagline: String, blurb: String, rows: List
     }, 450)
 }
 
-/** ♥ love tracker: phones using the app right now + every phone that ever opened it (see Love.kt) */
+/** ♥ love tracker: phones and computers using the app right now + all that ever opened it (see Love.kt) */
 private fun Activity.loveCard(dlg: Dialog): View {
     val card = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL

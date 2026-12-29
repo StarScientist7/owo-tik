@@ -7,13 +7,13 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "2.7"
+    const val FOR = "2.8"
     val ITEMS = listOf(
+        "Phones and computers, one count" to "The love tracker in the i menu now adds everyone together.",
         "Made for your Status" to "Tap the little plane on a video or song. TIK finds the best 40 seconds, and OWO dances along.",
         "OWO has stickers" to "A whole pack for WhatsApp, from laughing out loud to good night. Find them under Share.",
         "Bring a friend" to "Share now has a code to scan. Friend sitting next to you? No excuses left.",
-        "Your year in TIK" to "Ten saves or more this year? Your lab has a card for you, ready to share.",
-        "A calmer ball" to "The floating ball now rests instead of bouncing all day. Your battery says thank you.")
+        "Your year in TIK" to "Ten saves or more this year? Your lab has a card for you, ready to share.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

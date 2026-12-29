@@ -84,7 +84,8 @@ object Love {
         return token.isNotBlank() && uid.isNotBlank()
     }
 
-    private fun node(path: String, q: String = "") = "$DB/apps/$APP/$path.json?auth=$token$q"
+    private fun node(path: String, q: String = "", app: String = APP) = "$DB/apps/$app/$path.json?auth=$token$q"
+    private val APPS = if (APP == "owo-tik") listOf(APP, "owo-tikpc") else listOf(APP)   // the love tracker: phones and computers in one number
     private const val NOW = "{\".sv\":\"timestamp\"}"
 
     // ---- daily records: love-days.json = { "2026-12-08": {o, s, u, so, ss, su}, ... }  (u = seconds on screen; so/ss/su = what the server already has) ----
@@ -510,7 +511,7 @@ object Love {
         (on && anyUnsent(c)) || pendingFeedback(c) > 0 || (on && Crash.pending(c) > 0) || wants(c).isNotEmpty()
     } catch (_: Exception) { true }
 
-    /** fetch both numbers (background); done() on the main thread */
+    /** fetch both numbers, phones + computers together (background); done() on the main thread */
     fun count(c: Context, done: () -> Unit) {
         val app = c.applicationContext
         thread {
@@ -518,8 +519,13 @@ object Love {
                 if (ready(app) && auth(app)) {
                     val since = System.currentTimeMillis() + skew - LIVE_MS
                     val q = "&orderBy=" + URLEncoder.encode("\"\$value\"", "UTF-8") + "&startAt=$since"
-                    http("GET", node("live", q)).let { (code, t) -> if (code == 200) live = keys(t) }
-                    http("GET", node("users", "&shallow=true")).let { (code, t) -> if (code == 200) allTime = keys(t) }
+                    fun sum(path: String, q: String): Int? {              // null = one side didn't answer: keep the last number, half would look like people left
+                        var n = 0
+                        for (a in APPS) { val (code, t) = http("GET", node(path, q, a)); if (code != 200) return null; n += keys(t) }
+                        return n
+                    }
+                    sum("live", q)?.let { live = it }
+                    sum("users", "&shallow=true")?.let { allTime = it }
                 }
             } catch (e: Exception) { }
             main.post(done)
