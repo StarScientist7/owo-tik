@@ -132,6 +132,9 @@ class MainActivity : Activity() {
     private lateinit var shelf: LinearLayout
     private val thumbs = LruCache<String, Bitmap>(40)
     private val loader = Executors.newFixedThreadPool(2)
+    private val picLoader = Executors.newFixedThreadPool(2)      // shelf thumbnails: a fast scroll must not hold up the rest
+    private val SHELF_STEP = 24
+    private lateinit var shelfSort: TextView
     // tour targets
     private lateinit var scroll: ScrollView
     private lateinit var linkBox: View
@@ -146,7 +149,10 @@ class MainActivity : Activity() {
 
     private var lastClip = ""
     private var previewThumb: Bitmap? = null
-    private var kind = ""; private var h = Tik.BEST; private var gotH = 0; private var url = ""; private var title = ""; private var key = ""
+    private val tiles = HashMap<String, View>()
+    private var kind = ""                                       // the chosen one wears a red edge while its card is open
+        set(v) { field = v; for ((k, t) in tiles) t.background = ripple(shape(Pal.card, dp(22f), if (k == v) dpi(2) else 0, Pal.red), dp(22f)) }
+    private var h = Tik.BEST; private var gotH = 0; private var url = ""; private var title = ""; private var key = ""
     private var recheck = false
 
     override fun onCreate(b: Bundle?) {
@@ -246,7 +252,7 @@ class MainActivity : Activity() {
             .forEachIndexed { i, (k, name, sub) ->
                 val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
                 card(t, 12)
-                t.background = ripple(shape(Pal.card, dp(22f)), dp(22f))
+                t.background = ripple(shape(Pal.card, dp(22f)), dp(22f)); tiles[k] = t
                 t.addView(MediaArt(this, k), lin(MATCH, dpi(70)))
                 t.addView(label(name, 16f, Pal.ink, Fonts.bold), lin(WRAP, WRAP).apply { topMargin = dpi(10) })
                 t.addView(label(sub, 12f, Pal.muted).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))   // centred under the name on every tile
@@ -290,6 +296,9 @@ class MainActivity : Activity() {
         acts.addView(btnLower, lin(0, WRAP, 1f).apply { rightMargin = dpi(6) })
         acts.addView(btn("No", Btn.TEXT) { cancelChoice("Cancelled. Nothing downloaded.") }, lin(0, WRAP, 0.7f))
         preview.addView(acts, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        btnPart = label("✂  Just a part of it", 14.5f, Pal.red, Fonts.bold).apply { gravity = Gravity.CENTER; visibility = View.GONE
+            setPadding(dpi(12), dpi(9), dpi(12), dpi(9)); background = ripple(null, dp(18f)); setOnClickListener { tap(it); partOf() } }
+        preview.addView(btnPart, lin(WRAP, WRAP).apply { topMargin = dpi(6) })
         col.addView(preview, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
 
         // live progress: the reel rolls, the record spins, the Polaroid develops
@@ -327,10 +336,15 @@ class MainActivity : Activity() {
         // the shelf: your downloads as reels, records and Polaroids
         val sh = LinearLayout(this).apply { gravity = Gravity.BOTTOM }
         sh.addView(caps("Your shelf"), lin(0, WRAP, 1f))
-        sh.addView(hand("newest first", 18f, Pal.muted))
-        col.addView(sh, lin(MATCH, WRAP).apply { topMargin = dpi(26); bottomMargin = dpi(8) }); shelfHead = sh
+        shelfSort = hand("newest first  ⇅", 18f, Pal.muted).apply {
+            visibility = View.INVISIBLE; setPadding(dpi(16), dpi(10), 0, dpi(4)); minHeight = dpi(44); gravity = Gravity.BOTTOM or Gravity.END
+            setOnClickListener { tap(it); shelfAz = !shelfAz; refreshShelf() }
+        }
+        sh.addView(shelfSort)
+        col.addView(sh, lin(MATCH, WRAP).apply { topMargin = dpi(12); bottomMargin = dpi(8) }); shelfHead = sh
         shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(shelf, lin(MATCH, WRAP))
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> lookShelf() }
 
         col.addView(View(this), lin(MATCH, dpi(24)))   // blank space at the bottom (no yt-dlp version footnote)
 
@@ -386,7 +400,7 @@ class MainActivity : Activity() {
         i.removeExtra("owo_act")
         if (a == "cancel") { java.io.File(cacheDir, "dl").list()?.forEach { startService(Intent(this, DownloadService::class.java).setAction(DownloadService.ACTION_CANCEL).putExtra("job", it)) }; return }
         if (a.startsWith("slow:")) { Preview.testDelay = a.removePrefix("slow:").toLong(); return }
-        if (a.startsWith("hear:")) { val u = a.removePrefix("hear:"); look?.close(); look = Preview(this, "audio", Tik.Hit(u, u.substringAfterLast('/').substringBeforeLast('.'), "test", 90, ""), null) { look = null }.also { it.open() }; return }
+        if (a.startsWith("hear:")) { val u = a.removePrefix("hear:"); look?.close(); look = Preview(this, "audio", Tik.Hit(u, u.substringAfterLast('/').substringBeforeLast('.'), "test", 90, ""), null) { _, _ -> look = null }.also { it.open() }; return }
         if (a.startsWith("dl:")) { val (_, k, u) = a.split(":", limit = 3); Bus.kind = k; DownloadService.start(this, k, if (k == "video") Tik.BEST else 0, u, u, Tik.urlKey(u)); return }     // timing tests
         if (a == "memories" && thumbs.size() == 0) thumbs.put("test", Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).also {
             val cv = Canvas(it); cv.drawColor(Pal.red); val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Pal.gold }
@@ -426,6 +440,7 @@ class MainActivity : Activity() {
         }
         Updater.check(this, "owo-tik", false) { r -> updStrip(); r?.let { offerUpdate(it) } }
         refreshNet(); refreshShelf()
+        try { getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(netWatch, android.os.Handler(android.os.Looper.getMainLooper())) } catch (_: Exception) {}
         Bus.listener = { s ->
             when {   // only while TIK is on screen; the notification has its own sound otherwise
                 s.startsWith("✅") -> { Sound.play(if (Bus.kind == "picture") "shutter" else "saved"); owo.react("saved"); owoSaved(Bus.kind, Bus.lastTitle) }
@@ -444,7 +459,7 @@ class MainActivity : Activity() {
         Tik.autoUpdate(this)
     }
 
-    override fun onPause() { owo.removeCallbacks(idle); Love.onReply = null; Love.pause(this); Bus.listener = null; Bus.onProgress = null; Bus.engine = null; Widgets.refresh(this); look?.pause(); onScreen = false; Engine.rest(); super.onPause() }
+    override fun onPause() { try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(netWatch) } catch (_: Exception) {}; netWatch.off(); owo.removeCallbacks(idle); Love.onReply = null; Love.pause(this); Bus.listener = null; Bus.onProgress = null; Bus.engine = null; Widgets.refresh(this); look?.leave(); onScreen = false; Engine.rest(); super.onPause() }
     override fun onDestroy() { look?.close(); look = null; super.onDestroy() }
 
 
@@ -560,11 +575,21 @@ class MainActivity : Activity() {
         if (c != null) { link.setText(c); lastClip = c; Sound.play("paste"); owo.react("paste"); owoSay(OwoLines.paste(c)); say("Pasted. Pick video, audio or picture.") } else say("No link on the clipboard.")
     }
 
+    /** the internet changed while TIK is open: the label at the top follows */
+    private val netWatch = object : android.net.ConnectivityManager.NetworkCallback() {
+        private var last = ""
+        private fun look() { net.removeCallbacks(tell); net.postDelayed(tell, 400) }
+        private val tell = Runnable { val now = "${Updater.online(this@MainActivity)} ${Tik.isMetered(this@MainActivity)}"; if (now != last) { last = now; refreshNet() } }
+        override fun onCapabilitiesChanged(n: android.net.Network, c: android.net.NetworkCapabilities) = look()
+        override fun onLost(n: android.net.Network) = look()
+        fun off() { net.removeCallbacks(tell); last = "" }
+    }
     private fun refreshNet() {
-        val m = Tik.isMetered(this)
-        net.text = if (m) "●  Mobile data: downloads cost data" else "●  Free Wi-Fi: download away"
-        net.setTextColor(if (m) Pal.red else Pal.green)
-        net.background = shape(alpha(if (m) Pal.red else Pal.green, 0.10f), dp(16f))
+        val m = Tik.isMetered(this); val off = !Updater.online(this)
+        val tone = if (off) Pal.muted else if (m) Pal.red else Pal.green
+        net.text = if (off) "●  No internet right now" else if (m) "●  Mobile data: downloads cost data" else "●  Free Wi-Fi: download away"
+        net.setTextColor(tone)
+        net.background = shape(alpha(tone, 0.10f), dp(16f))
         btnQueue.visibility = if (m) View.VISIBLE else View.GONE
     }
 
@@ -574,7 +599,20 @@ class MainActivity : Activity() {
         return u
     }
 
-    private fun cancelChoice(msg: String) { kind = ""; preview.visibility = View.GONE; say(msg) }
+    /** JUST A PART, from the download card: the same preview, with the card's own quality and size */
+    private var part: Part? = null
+    private var gotBytes: Long? = null; private var gotDur = 0
+    private lateinit var btnPart: TextView
+    private fun partOf() {
+        if (kind != "video" && kind != "audio") return
+        val height = h; val k = kind
+        (link.parent as View).run { defaultFocusHighlightEnabled = false; isFocusableInTouchMode = true; requestFocus() }      // or the keyboard comes back over the progress card
+        peekAt(Tik.Hit(url, title.ifBlank { url }, "", gotDur, ""), k, previewThumb, HashSet(), null, card = true) { _, p, piece ->
+            if (k == "video" && height != Tik.BEST) Tik.forget(this, url, k)      // the preview may have looked at the best one: ask again for theirs
+            getPeeked(Tik.Hit(url, title, "", gotDur, ""), k, p, piece, height) }
+    }
+
+    private fun cancelChoice(msg: String) { kind = ""; part = null; preview.visibility = View.GONE; say(msg) }
 
     /** replaces Download for one preview (a photo post offers "Get the picture") */
     private var goAction: (() -> Unit)? = null
@@ -586,13 +624,13 @@ class MainActivity : Activity() {
     private fun check(k: String, height: Int, lowering: Boolean = false) {
         if (k == "audio" || k == "picture") Tour.used(this, k)
         recheck = lowering
-        // SONG SEARCH: words, not a link -> look it up (video or audio; a picture needs a link)
+        // SONG SEARCH: words, not a link -> look it up; the results start on the tile that was tapped
         val typed = link.text.toString().trim()
-        if (!lowering && k != "picture" && Tik.findLink(typed) == null && typed.length >= 2) { searchSheet(typed, k); return }
+        if (!lowering && Tik.findLink(typed) == null && typed.length >= 2) { searchSheet(typed, k); return }
         val u = currentLink() ?: return
         refreshNet()
         if (k != "picture" && !lowering && u != plChecked && Tik.looksLikePlaylist(u)) { checkPlaylist(k, height, u); return }
-        kind = k; h = height; url = u; title = ""; key = ""; previewThumb = null; goAction = null
+        kind = k; h = height; url = u; title = ""; key = ""; previewThumb = null; goAction = null; part = null; gotBytes = null; gotDur = 0; btnPart.visibility = View.GONE
         preview.visibility = View.VISIBLE
         pArt.kind = k; pArt.bmp = null; pArt.spinning = true; pArt.progress = -2f; pArt.caption = ""
         if (k == "picture") pArt.undeveloped()
@@ -626,7 +664,7 @@ class MainActivity : Activity() {
                 val bm = p?.thumb?.takeIf { it.isNotBlank() }?.let { Tik.fetchBitmap(it) } ?: previewThumb
                 runOnUiThread {
                     if (p != null && p.err.isNotBlank()) { probeFailed(u, p.err); return@runOnUiThread }
-                    title = p?.title ?: u; key = p?.key?.ifBlank { null } ?: Tik.urlKey(u); gotH = p?.height ?: 0
+                    title = p?.title ?: u; key = p?.key?.ifBlank { null } ?: Tik.urlKey(u); gotH = p?.height ?: 0; gotBytes = p?.bytes; gotDur = p?.dur ?: 0
                     previewThumb = bm; pArt.bmp = bm
                     val info = if (p == null) "Couldn't check the size (a download may still work)" else buildString {
                         if (p.dur > 0) append("Length ${Tik.fmtTime(p.dur)}")
@@ -659,19 +697,25 @@ class MainActivity : Activity() {
     /** PREVIEW playing over the search results, if any */
     private var look: Preview? = null
     /** hear / watch a result before downloading it. Costs data, so mobile data asks first (once per search); Wi-Fi just plays */
-    private fun peekAt(hit: Tik.Hit, k: String, cover: Bitmap?, asked: Boolean, onYes: () -> Unit, picked: (Tik.Peek?) -> Unit) {
-        if (Tik.isMetered(this) && !asked) {
+    private fun peekAt(hit: Tik.Hit, k: String, cover: Bitmap?, paid: MutableSet<String>, from: Preview?, card: Boolean = false, picked: (String, Tik.Peek?, Part?) -> Unit) {
+        // a yes to video covers audio too, never the other way round (video costs five times more)
+        if (k != "picture" && Tik.isMetered(this) && k !in paid && "video" !in paid) {
             ask("Preview uses data", "You're on mobile data. A preview takes about ${if (k == "audio") "1 MB" else "5 MB"} a minute, and only for the part you play.",
-                "Play it", "Not now") { onYes(); peekAt(hit, k, cover, true, onYes, picked) }
+                "Play it", "Not now") { paid += k; peekAt(hit, k, cover, paid, from, card, picked) }
             return
         }
-        look?.close(); Tour.used(this, "preview")
-        look = Preview(this, k, hit, cover) { look = null; picked(it) }.also { it.open() }
+        val at = from?.position() ?: 0L
+        val sheet = from?.handOver()                                     // Video <-> Audio <-> Picture in the same sheet
+        if (sheet == null) look?.close()
+        Tour.used(this, "preview")
+        look = Preview(this, k, hit, cover, sheet, if (card) null else { n -> peekAt(hit, n, cover, paid, look, false, picked) }, from?.part,
+            if (card) gotBytes else null, if (card) "Never mind" else "Back to the results") { p, part -> look = null; picked(k, p, part) }.also { it.cutNow = card; it.open(at) }
     }
 
     /** Download tapped under a preview: the details are here already, so it starts at once */
-    private fun getPeeked(hit: Tik.Hit, k: String, p: Tik.Peek) {
-        kind = k; h = if (k == "video") Tik.BEST else 0; url = hit.url; title = p.probe.title; key = p.probe.key.ifBlank { Tik.urlKey(hit.url) }
+    private fun getPeeked(hit: Tik.Hit, k: String, p: Tik.Peek?, piece: Part?, height: Int = Tik.BEST) {
+        kind = k; h = if (k == "video") height else 0; url = hit.url; title = p?.probe?.title ?: hit.title; key = p?.probe?.key?.ifBlank { null } ?: Tik.urlKey(hit.url)
+        part = piece; if (piece != null) { key += piece.key; title += " (" + piece.said + ")" }
         val before = Tik.already(this, k, key)
         if (before == null) go()
         else ask("Already on your shelf", "You got this $k on $before\n\nDownload it again anyway?", "Download again", "Skip",
@@ -682,15 +726,17 @@ class MainActivity : Activity() {
     private fun searchSheet(q: String, k: String) {
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(link.windowToken, 0)
         // let go of the box too, or the keyboard comes back when the sheet closes and hides the progress card
-        (link.parent as View).run { isFocusableInTouchMode = true; requestFocus() }
+        (link.parent as View).run { defaultFocusHighlightEnabled = false; isFocusableInTouchMode = true; requestFocus() }
         val (dlg, box) = openSheet()
-        box.addView(hand(if (k == "audio") "finding that song 🎧" else "finding that video 🎬", 26f, Pal.red))
+        // the list stays on the tile that was tapped; Video | Audio | Picture shows up inside the preview (STAR, 2026-12-28)
+        box.addView(hand(when (k) { "audio" -> "finding that song 🎧"; "picture" -> "finding that picture 📸"; else -> "finding that video 🎬" }, 26f, Pal.red))
         box.addView(label("“${q.take(60)}”", 14f, Pal.muted), lin(MATCH, WRAP).apply { topMargin = dpi(2) })
-        var dataAsked = false
+        val how = when (k) { "audio" -> "♫ to listen  ·  tap the name for the MP3"; "picture" -> "🔍 to look  ·  tap the name for the picture"; else -> "▶ to watch  ·  tap the name for the video" }
+        val paid = HashSet<String>()                                      // kinds they said yes to on mobile data
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val wait = Owo(this, portrait = true)
         list.addView(wait, lin(dpi(64), dpi(64)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dpi(16) })
-        list.addView(label("searching… (about 0.1 MB with the pictures)", 13f, Pal.muted).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { bottomMargin = dpi(10) })
+        list.addView(label("searching… (about 0.2 MB with the pictures)", 13f, Pal.muted).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { bottomMargin = dpi(10) })
         box.addView(list, lin(MATCH, WRAP))
         box.addView(label("Not now", 15f, Pal.muted).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(4)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
         dlg.show(); Sound.play("paste", 0.5f)
@@ -704,7 +750,7 @@ class MainActivity : Activity() {
                         14.5f, alpha(Pal.ink, 0.8f)).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
                     return@runOnUiThread
                 }
-                list.addView(caps("▶ to preview  ·  tap the name to get it"), lin(MATCH, WRAP).apply { topMargin = dpi(14); bottomMargin = dpi(4) })
+                list.addView(caps(how), lin(MATCH, WRAP).apply { topMargin = dpi(14); bottomMargin = dpi(4) })
                 hits.forEach { hit ->
                     val row = LinearLayout(this).apply {
                         gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8), dpi(8), dpi(12), dpi(8))
@@ -714,14 +760,14 @@ class MainActivity : Activity() {
                     var cover: Bitmap? = null
                     val pic = FrameLayout(this).apply {
                         addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
-                        addView(label("▶", 13f, Color.WHITE, Fonts.bold).apply { gravity = Gravity.CENTER; background = shape(alpha(Color.BLACK, 0.55f), dp(14f)) },
+                        addView(label(when (k) { "audio" -> "♫"; "picture" -> "🔍"; else -> "▶" }, if (k == "audio") 18f else 13f, Color.WHITE, Fonts.bold).apply { gravity = Gravity.CENTER; background = shape(alpha(Color.BLACK, 0.55f), dp(14f)) },
                             FrameLayout.LayoutParams(dpi(28), dpi(28), Gravity.CENTER))
                         contentDescription = "Preview ${hit.title}"
                         setOnClickListener { v -> tap(v)
-                            peekAt(hit, k, cover, dataAsked, { dataAsked = true }) { p ->
+                            peekAt(hit, k, cover, paid, null) { got, p, piece ->
                                 dlg.dismiss()
                                 previewThumb = cover
-                                if (p != null) getPeeked(hit, k, p) else { link.setText(hit.url); plChecked = hit.url; check(k, if (k == "video") Tik.BEST else 0) }
+                                if (p != null || got == "picture") getPeeked(hit, got, p, piece) else { link.setText(hit.url); plChecked = hit.url; check(got, if (got == "video") Tik.BEST else 0) }
                             } }
                     }
                     row.addView(pic, lin(dpi(84), dpi(48)).apply { rightMargin = dpi(12) })
@@ -948,7 +994,8 @@ class MainActivity : Activity() {
         if (kind == "picture") pArt.caption = "ready?"
         pTitle.text = t; pInfo.text = info; pData.text = data
         btnLower.visibility = if (kind == "video" && (gotH == 0 || gotH > Tik.STEPS.last())) View.VISIBLE else View.GONE
-        btnGo.text = if (kind != "video") "Download" else if (gotH > 0) "Get ${gotH}p" else if (h == Tik.BEST) "Get best" else "Get ≤${h}p"
+        btnPart.visibility = if (kind != "picture" && gotDur >= 2) View.VISIBLE else View.GONE
+        btnGo.text = if (kind == "audio") "Get MP3" else if (kind == "picture") "Get picture" else if (gotH > 0) "Get ${gotH}p" else if (h == Tik.BEST) "Get best" else "Get ≤${h}p"
         val before = Tik.already(this, kind, key)
         if (before != null && !recheck)
             ask("Already on your shelf", "You got this $kind on $before\n\nDownload it again anyway?", "Download again", "Skip",
@@ -959,7 +1006,7 @@ class MainActivity : Activity() {
     private fun lower() {
         Tour.used(this, "lower")
         // one step below what this video really has (4K -> 1440p -> 1080p ...); after 360p, back to the best
-        val now = if (gotH > 0) gotH else h
+        val now = if (gotH > 0) minOf(gotH, h) else h      // a site may have nothing that small: keep stepping, don't ask for the same one again
         val next = Tik.STEPS.firstOrNull { it < now } ?: Tik.BEST
         check("video", next, lowering = true)
     }
@@ -968,7 +1015,7 @@ class MainActivity : Activity() {
         if (kind.isBlank()) return
         tap(btnGo)
         Bus.kind = kind; Bus.thumb = if (kind == "picture") null else previewThumb
-        DownloadService.start(this, kind, h, url, title.ifBlank { url }, key)
+        DownloadService.start(this, kind, h, url, title.ifBlank { url }, key, part = part)
         val k = kind
         cancelChoice("Started. You can leave the app; it finishes in the notification. Saving to ${Tik.folderFor(k)}.")
         link.setText("")
@@ -995,21 +1042,25 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- shelf
     private var shelfGen = 0
+    private var shelfRows: List<List<String>> = emptyList(); private var shelfDrawn = 0; private var shelfWasAz = false
+    private var shelfAz: Boolean
+        get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("shelfAz", false)
+        set(on) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("shelfAz", on).apply() }
     /** files deleted in Gallery/Files drop off the shelf (checked off the main thread) */
     private fun refreshShelf() {
-        val gen = ++shelfGen
+        val gen = ++shelfGen; val az = shelfAz
         loader.execute {
             val q = Tik.queue(this).map { listOf("", it.first, "", it.second, "", "", "queued") }
             // a playlist shows as one stack where its newest item would be
             val seen = HashSet<String>(); val stacked = ArrayList<List<String>>()
-            val all = Tik.shelfRows(this, 300)
+            val all = Tik.shelfRows(this, Int.MAX_VALUE)
+            val sizes = all.groupingBy { it.getOrNull(5).orEmpty() }.eachCount()
             for (row in all) {
                 val g = row.getOrNull(5).orEmpty()
                 if (g.isEmpty()) stacked += row
-                else if (seen.add(g)) stacked += row.take(5) + g + listOf("stack", all.count { it.getOrNull(5) == g }.toString())
-                if (stacked.size == 12) break
+                else if (seen.add(g)) stacked += row.take(5) + g + listOf("stack", sizes[g].toString())
             }
-            val rows = q + stacked
+            val rows = q + if (az) Tik.aToZ(stacked) { if (it.getOrNull(6) == "stack") it[5] else it[3] } else stacked
             val l = Tik.lab(this)
             runOnUiThread { if (gen == shelfGen && !isDestroyed) { drawShelf(rows); drawLab(l) } }
         }
@@ -1054,21 +1105,59 @@ class MainActivity : Activity() {
         loader.execute { val l = Tik.lab(this); runOnUiThread { if (!isDestroyed) drawLab(l) } }
     }
 
+    /** the whole shelf, a few rows at a time: more are added as you scroll down */
     private fun drawShelf(rows: List<List<String>>) {
-        shelf.removeAllViews()
+        shelfSort.text = if (shelfAz) "A to Z  ⇅" else "newest first  ⇅"
+        shelfSort.contentDescription = if (shelfAz) "Sorted A to Z. Tap for newest first" else "Newest first. Tap to sort A to Z"
+        shelfSort.visibility = if (rows.size > 1) View.VISIBLE else View.INVISIBLE
+        if (rows == shelfRows && shelfAz == shelfWasAz && shelf.childCount > 0) { lookShelf(); return }      // nothing new: stay where they were reading
+        val had = shelfDrawn
+        shelfRows = rows; shelfWasAz = shelfAz; shelfDrawn = 0; shelf.removeAllViews()
         if (rows.isEmpty()) {
             shelf.addView(hand("Empty for now. Your first download lands here.", 21f, Pal.muted)); return
         }
-        for (chunk in rows.chunked(3)) {
-            val r = LinearLayout(this)
-            chunk.forEachIndexed { i, row -> r.addView(shelfItem(row), lin(0, WRAP, 1f).apply {
+        moreShelf(maxOf(SHELF_STEP, (had + 2) / 3 * 3))
+        shelf.post { lookShelf() }
+    }
+
+    private fun moreShelf(n: Int) {
+        val to = minOf(shelfRows.size, shelfDrawn + n)
+        for (chunk in shelfRows.subList(shelfDrawn, to).chunked(3)) {
+            val r = LinearLayout(this); val pics = ArrayList<Pic>()
+            chunk.forEachIndexed { i, row -> r.addView(shelfItem(row, pics), lin(0, WRAP, 1f).apply {
                 if (i > 0) leftMargin = dpi(6); if (i < 2) rightMargin = dpi(6) }) }
             repeat(3 - chunk.size) { r.addView(View(this), lin(0, 1, 1f)) }
+            r.tag = pics
             shelf.addView(r, lin(MATCH, WRAP).apply { bottomMargin = dpi(16) })
+        }
+        shelfDrawn = to
+    }
+
+    /** one thumbnail on the shelf: only held while it's near the screen */
+    private class Pic(val art: MediaArt, val uri: String) { @Volatile var near = false; var tries = 0 }
+
+    /** pictures come when their row gets close and go when it's far, so a shelf of hundreds stays light */
+    private fun lookShelf() {
+        if (isDestroyed) return
+        val h = scroll.height; val top = shelf.top - scroll.scrollY
+        for (i in 0 until shelf.childCount) {
+            val v = shelf.getChildAt(i); @Suppress("UNCHECKED_CAST") val pics = v.tag as? List<Pic> ?: continue
+            val near = top + v.bottom > -h && top + v.top < 2 * h
+            for (p in pics) if (near && !p.near && p.tries < 3) { p.near = true; bring(p) } else if (!near && p.near) { p.near = false; p.art.bmp = null }
+        }
+        if (shelfDrawn < shelfRows.size && top + shelf.height < 2 * h) { moreShelf(SHELF_STEP); shelf.post { lookShelf() } }
+    }
+
+    private fun bring(p: Pic) {
+        thumbs.get(p.uri)?.let { p.art.bmp = it; return }
+        picLoader.execute {
+            if (!p.near) return@execute          // scrolled past already
+            val bm = try { contentResolver.loadThumbnail(Uri.parse(p.uri), Size(320, 320), null) } catch (e: Exception) { null }
+            runOnUiThread { if (bm == null) { p.near = false; p.tries++ } else { thumbs.put(p.uri, bm); if (p.near) p.art.bmp = bm } }
         }
     }
 
-    private fun shelfItem(row: List<String>): View {
+    private fun shelfItem(row: List<String>, pics: MutableList<Pic>): View {
         val type = row[1].let { if (it == "auto") "video" else it }
         val queued = row.getOrNull(6) == "queued"
         val stack = row.getOrNull(6) == "stack"
@@ -1084,16 +1173,13 @@ class MainActivity : Activity() {
             background = shape(Pal.red, dp(10f)); setPadding(dpi(8), dpi(2), dpi(8), dpi(2)) },
             android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(4), dpi(4), 0) })
         box.addView(frame, lin(MATCH, dpi(92)))
-        if (type != "picture" || queued || stack) box.addView(label(if (queued) "Waiting for Wi-Fi" else if (stack) row[5] else row[3], 12f,
+        if (type != "picture" || queued || stack || shelfAz) box.addView(label(if (queued) "Waiting for Wi-Fi" else if (stack) row[5] else row[3], 12f,
             if (queued) Pal.muted else Pal.ink, Fonts.medium).apply { gravity = Gravity.CENTER; maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END }, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
         if (BuildConfig.DEBUG && uri?.startsWith("demo:") == true) {         // test copy screenshots: a picture from files/
             art.bmp = android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, uri.removePrefix("demo:")).path)
         } else if (uri != null) {
-            thumbs.get(uri)?.let { art.bmp = it } ?: loader.execute {
-                val bm = try { contentResolver.loadThumbnail(Uri.parse(uri), Size(320, 320), null) } catch (e: Exception) { null }
-                if (bm != null) { thumbs.put(uri, bm); runOnUiThread { art.bmp = bm } }
-            }
+            pics += Pic(art, uri)
             if (stack) box.setOnClickListener { stackSheet(row[5]) } else box.setOnClickListener {
                 val mime = when (type) { "video" -> "video/*"; "audio" -> "audio/*"; else -> "image/*" }
                 try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), mime)
@@ -1112,7 +1198,7 @@ class MainActivity : Activity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(ScrollView(this).apply { addView(list) }, lin(MATCH, dpi(340)).apply { topMargin = dpi(10) })
         loader.execute {
-            val rows = Tik.shelfRows(this, 300).filter { it.getOrNull(5) == group }
+            val rows = Tik.shelfRows(this, Int.MAX_VALUE).filter { it.getOrNull(5) == group }
             runOnUiThread {
                 if (rows.isEmpty()) list.addView(label("Nothing left: the files were deleted.", 14f, Pal.muted))
                 for (r in rows) list.addView(label("▶  " + r[3], 14.5f, Pal.ink).apply {
@@ -1235,7 +1321,7 @@ class MainActivity : Activity() {
                 after = { if (demo) { demo = false; preview.visibility = View.GONE } }),
             stQueue(),
             Stop("your shelf",
-                "Your downloads as reels, records and Polaroids. Tap one to open it. Delete it in your gallery and it tidies itself away.",
+                "Everything you've saved, as reels, records and Polaroids. Tap one to open it, or tap \"newest first\" to sort A to Z. Delete it in your gallery and it tidies itself away.",
                 { listOf(shelfHead, shelf) }),
             stKeep(), stLab())
     }

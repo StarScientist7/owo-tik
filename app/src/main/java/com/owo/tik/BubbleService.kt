@@ -178,6 +178,7 @@ class BubbleService : Service() {
         val copied = Tik.findLink(clipText)?.takeUnless { strict && System.currentTimeMillis() - clipAt > 30_000L }
         val link = copied
         val hasLink = link != null
+        var grown: () -> Unit = {}                                        // the menu got taller or shorter: keep all of it on screen
         val src = ""
         var first = true
 
@@ -227,12 +228,28 @@ class BubbleService : Service() {
             })
 
             cell.addView(iconBox)
-            cell.addView(textBox)
+            cell.addView(textBox, lin(0, WRAP, 1f))
             root.addView(cell, lin(MATCH, WRAP).apply { if (!first) topMargin = dpi(4) })
+            if (kindStr == "video" && hasLink) {
+                // QUALITY: a drop-down on the Video row; the row itself still grabs the best one
+                val list = LinearLayout(this@BubbleService).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE
+                    background = shape(alpha(Pal.ink, 0.06f), dp(14f)); setPadding(dpi(4), dpi(4), dpi(4), dpi(4)) }
+                for ((name, height) in listOf("1080p" to 1080, "720p" to 720, "480p" to 480, "360p  ·  least data" to 360))
+                    list.addView(label(name, 14f, Pal.ink, Fonts.medium).apply { setPadding(dpi(54), dpi(10), dpi(12), dpi(10)); background = ripple(null, dp(12f))
+                        contentDescription = "Video in $name"
+                        setOnClickListener { closeMenu(); Sound.play("paste"); startDownload("video", link!!, height) } }, lin(MATCH, WRAP))
+                val chip = label("Best ▾", 12.5f, Pal.red, Fonts.bold).apply { gravity = Gravity.CENTER; setPadding(dpi(11), dpi(8), dpi(11), dpi(8))
+                    contentDescription = "Choose the quality"
+                    background = ripple(shape(alpha(Pal.red, 0.12f), dp(14f)), dp(14f)) }
+                chip.setOnClickListener { val open = list.visibility != View.VISIBLE
+                    list.visibility = if (open) View.VISIBLE else View.GONE; chip.text = if (open) "Best ▴" else "Best ▾"; grown() }
+                cell.addView(chip, lin(WRAP, WRAP))
+                root.addView(list, lin(MATCH, WRAP).apply { topMargin = dpi(2) })
+            }
             first = false
         }
 
-        option("▶", "Video", "Best MP4 quality", "video", Pal.red)
+        option("▶", "Video", "Best MP4", "video", Pal.red)
         option("♪", "Audio", "MP3 + cover art", "audio", Pal.gold)
         option("📸", "Picture", "Full resolution", "picture", Pal.blue)
 
@@ -261,6 +278,10 @@ class BubbleService : Service() {
                 false
             }
             wm?.addView(root, lp)
+            grown = { root.measure(View.MeasureSpec.makeMeasureSpec(dpi(240), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+                val was = lp.y; lp.y = lp.y.coerceAtMost((dm.heightPixels - root.measuredHeight - dpi(8)).coerceAtLeast(dpi(8)))
+                if (lp.y != was) try { wm?.updateViewLayout(root, lp) } catch (_: Exception) {} }
+            grown()
             menu = root
             expanded = true
             root.translationX = dp(if (onRight) 30f else -30f)
@@ -269,8 +290,9 @@ class BubbleService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun startDownload(kind: String, url: String) {
-        val height = if (kind == "video") Tik.BEST else 0
+    private fun startDownload(kind: String, url: String, quality: Int = Tik.BEST) {
+        val height = if (kind == "video") quality else 0
+        if (kind == "video") Tik.forget(this, url, kind)                  // an earlier look may have picked another size
         val key = Tik.urlKey(url)
         val title = url
         Bus.kind = kind

@@ -35,6 +35,7 @@ class DownloadService : Service() {
         val title = i.getStringExtra("title") ?: url
         val key = i.getStringExtra("key") ?: Tik.urlKey(url)
         val group = i.getStringExtra("group").orEmpty()
+        val part = i.getLongExtra("to", 0L).takeIf { it > 0 }?.let { Part(i.getLongExtra("from", 0L), it) }
         val job = "j" + System.currentTimeMillis() + "_" + startId
         pending.incrementAndGet()
         startForeground(NOTE_FG, progressNote(this, "Waiting…  $title", -1f, job),
@@ -52,7 +53,7 @@ class DownloadService : Service() {
             try {
                 Bus.kind = kind
                 Bus.progress(-1f, "", title)
-                val saved = Tik.download(this, kind, h, url, job) { p, line ->
+                val saved = Tik.download(this, kind, h, url, job, part = part) { p, line ->
                     val now = System.currentTimeMillis()
                     Bus.progress(p, line, title)
                     if (now - last > 700) { last = now
@@ -60,8 +61,11 @@ class DownloadService : Service() {
                 }
                 Bus.saved = saved.firstOrNull { !it.mime.startsWith("image/") || kind == "picture" }
                 Tik.labAdd(this, kind, Bus.saved?.uri, waited = false)
-                Tik.addHistory(this, kind, key, title, Bus.saved?.uri, group)
-                done(this, "✅ Saved to ${Tik.folderFor(kind)} · tap to open", title, Bus.saved)
+                // the bubble only knows the link: the shelf wants the name
+                val shown = if (title.startsWith("http")) Bus.saved?.name?.let { Tik.plainName(it) }?.ifBlank { null } ?: title else title
+                Tik.addHistory(this, kind, key, shown, Bus.saved?.uri, group)
+                if (shown != title) Bus.progress(1f, "", shown)
+                done(this, "✅ Saved to ${Tik.folderFor(kind)} · tap to open", shown, Bus.saved)
                 Bus.post("✅ SAVED → ${saved.joinToString("\n") { it.name }}")
             } catch (e: Exception) {
                 val why = e.message ?: "unknown error"
@@ -89,10 +93,11 @@ class DownloadService : Service() {
         const val NOTE_FG = 1
         private val doneId = AtomicInteger(100)
 
-        fun start(c: Context, kind: String, h: Int, url: String, title: String, key: String, group: String = "") {
+        fun start(c: Context, kind: String, h: Int, url: String, title: String, key: String, group: String = "", part: Part? = null) {
             c.startForegroundService(Intent(c, DownloadService::class.java)
                 .putExtra("kind", kind).putExtra("h", h).putExtra("url", url)
-                .putExtra("title", title).putExtra("key", key).putExtra("group", group))
+                .putExtra("title", title).putExtra("key", key).putExtra("group", group)
+                .putExtra("from", part?.from ?: 0L).putExtra("to", part?.to ?: 0L))
         }
 
         fun channel(c: Context) {

@@ -62,12 +62,13 @@ object Sites {
         cache[page] = f; return f.media
     }
 
-    val MEDIA = Regex("""\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)""", RegexOption.IGNORE_CASE)
+    val MEDIA = Regex("""\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)|[?&]format=mp4(&|$)""", RegexOption.IGNORE_CASE)
     val AUDIO = Regex("""\.(mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?|#|$)""", RegexOption.IGNORE_CASE)
 
     /** what the page's own players point at + og/twitter tags; also mutes and nudges every player so it starts loading */
     private const val PROBE_JS = """(function(){var o=[];
-      document.querySelectorAll('video,audio').forEach(function(m){try{m.muted=true;m.volume=0;
+      function all(r){var a=[];r.querySelectorAll('*').forEach(function(e){if(e.tagName==='VIDEO'||e.tagName==='AUDIO')a.push(e);if(e.shadowRoot)a=a.concat(all(e.shadowRoot))});return a}
+      all(document).forEach(function(m){try{m.muted=true;m.volume=0;
         var s=m.currentSrc||m.src;if(s&&s.indexOf('blob:')!==0)o.push('P'+s);
         m.querySelectorAll('source').forEach(function(x){if(x.src)o.push('P'+x.src)});
         if(m.paused){var p=m.play();if(p&&p.catch)p.catch(function(){})}}catch(e){}});
@@ -132,7 +133,7 @@ object Sites {
             audioFirst(meta.filter { MEDIA.containsMatchIn(it) }) + audioFirst(wire)).firstOrNull { it.startsWith("http") }
         Log.i("OwoTik", "sniffer ${host(page)}: player=${player.size} wire=${wire.size} meta=${meta.size} -> ${pick?.take(80)}")
         pick ?: return null
-        val h = mutableListOf("Referer:$page", "Origin:${page.substringBefore("://")}://${page.substringAfter("://").substringBefore('/')}")
+        val h = mutableListOf("Referer:$page", "Origin:${page.substringBefore("://")}://${page.substringAfter("://").substringBefore('/')}", "Accept:*/*")
         if (ua.isNotBlank()) h += "User-Agent:$ua"
         CookieManager.getInstance().getCookie(pick)?.takeIf { it.isNotBlank() }?.let { h += "Cookie:$it" }
             ?: CookieManager.getInstance().getCookie(cookieSrc)?.takeIf { it.isNotBlank() }?.let { h += "Cookie:$it" }

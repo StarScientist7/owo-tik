@@ -196,9 +196,11 @@ object Love {
     /** a file was saved (call from anywhere, even with the app closed); sent when the phone is online */
     fun saved(c: Context) = bump(c.applicationContext, "s")
 
+    private fun zoneCountry(): String? = try { android.icu.util.TimeZone.getRegion(TimeZone.getDefault().id).takeIf { it.length == 2 && it[0].isLetter() } } catch (_: Exception) { null }
     private fun country(c: Context): String = try {
         val t = c.getSystemService(TelephonyManager::class.java)
-        listOf(t?.networkCountryIso, t?.simCountryIso, Locale.getDefault().country).firstOrNull { !it.isNullOrBlank() }
+        // where the phone is, else its SIM, else its clock's zone. Never its language: "English (US)" is not America
+        listOf(t?.networkCountryIso, t?.simCountryIso, zoneCountry()).firstOrNull { !it.isNullOrBlank() }
     } catch (e: Exception) { null }?.uppercase()?.take(3) ?: "?"
     private fun model() = (if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
         else "${Build.MANUFACTURER} ${Build.MODEL}").trim().take(60)
@@ -237,7 +239,7 @@ object Love {
 
     /** Google's test phones (Play Protect scanning sideloads): same rule as owo-stats.py is_robot().
      *  TIK is never on Play, so "installed by the Play Store" can only be a robot. */
-    private fun robot(c: Context) = model() == "OnePlus8Pro" || installedBy(c) == "com.android.vending"
+    private fun robot(c: Context) = model() == "OnePlus8Pro" || listOf("sdk_gphone", "QEMU", "Android-x86").any { it in model() } || installedBy(c) == "com.android.vending"
 
     /** the first time ever: join the all-time list (robots don't: their day rows still go, so the dashboard can show them apart) */
     private fun join(c: Context) {

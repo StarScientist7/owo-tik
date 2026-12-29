@@ -95,9 +95,11 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
 
     // ---- the preview's dance floor: while the music plays he dances, and now and then somersaults over the record ----
     var party = false
-        set(v) { if (field == v) return; field = v; if (act.isNotEmpty()) endAct(); crossIn = 3f; kick() }
+        set(v) { if (field == v) return; field = v; if (act.isNotEmpty()) endAct(); crossIn = if (calm) 11f else 3f; kick() }
     /** what the music is doing right now; null or false = no idea, so he just sways */
     var song: ((Groove.Now) -> Boolean)? = null
+    /** over a video: he only sways, in a corner, and never somersaults or plays DJ in front of the picture */
+    var calm = false
     private val ear = Groove.Now()
     private var crossIn = 3f
     private var mood = 0                                                      // 0 a sad song: he sways. 1 a groove: steps. 2 a party: jumps and somersaults
@@ -294,7 +296,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
         if (party && abs(target - x) < 1f) { groove(dt, fl.size); return }
         if (busy) {                                       // watching the download, tapping a foot
             lookTo = -0.6f; lookDown = 1f
-        } else if (act.isEmpty() && abs(target - x) < 1f && jumpT < 0) {
+        } else if (!calm && act.isEmpty() && abs(target - x) < 1f && jumpT < 0) {
             nextAct -= dt
             if (nextAct <= 0) {
                 val night = java.time.LocalTime.now().hour.let { it >= 22 || it < 5 }
@@ -307,7 +309,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
         if (act.isNotEmpty()) runAct(dt)
 
         // stroll, sometimes hop to the other floor
-        if (act.isEmpty() && !busy && abs(target - x) < 1f) {
+        if (!calm && act.isEmpty() && !busy && abs(target - x) < 1f) {
             nextStroll -= dt
             if (nextStroll <= 0) {
                 nextStroll = 6f + Random.nextFloat() * 8f
@@ -331,7 +333,8 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
             bits += Bit(x + (Random.nextFloat() - 0.5f) * body * 2f, listOf("♪", "♫", "♬").random(), listOf(Pal.red, Pal.gold, Pal.blue).random(), 1.6f, d(44f))
         }
         // no somersaults at a heartbreak
-        if (mood == 0) crossIn = maxOf(crossIn, 2.5f)
+        if (calm) { if (crossIn <= 0) { crossIn = 11f + Random.nextFloat() * 6f; if (sides > 1) hopTo((floor + 1) % sides) } }      // the other corner, now and then
+        else if (mood == 0) crossIn = maxOf(crossIn, 2.5f)
         else if (crossIn <= 0) { crossIn = (if (mood == 2) 4f else 8f) + Random.nextFloat() * 3f; if (sides > 1) hopTo((floor + 1) % sides) }
     }
 
@@ -341,6 +344,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
         lost = if (on && ear.sure > 0.35f) 0f else lost + dt
         moodFor += dt
         val want = when {
+            calm -> 0
             lost > 4f -> 0                                                    // no clear beat: sway rather than guess
             lost > 0f -> mood
             ear.mood > (if (mood == 2) 0.54f else 0.66f) -> 2
@@ -460,7 +464,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
             val t = hopT
             cxBase = hx0 + (hx1 - hx0) * t
             ground = hy0 + (hy1 - hy0) * t
-            lift = sin(PI * t).toFloat() * d(if (party) 62f else 16f)
+            lift = sin(PI * t).toFloat() * d(if (party && !calm) 62f else 16f)
         }
         val dancing = party && moving && !hopping && !walking && !held && fallT < 0
         val hop = if (jumpT >= 0) sin(PI * jumpT / 0.45f).toFloat() * d(12f) else if (dancing && move == 2) abs(sin(beat)) * d(11f) * (pep - 1f).coerceIn(0f, 1f) else 0f
@@ -520,7 +524,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
             c.rotate(sin(beat) * (if (move == 1 && mood > 0) 13f else 8f), cx, ground)
             if (thump > 0f) c.scale(1f + thump * 0.07f, 1f - thump * 0.09f, cx, ground)          // his knees feel every drum
         }
-        if (hopping && party) c.rotate((if (hx1 < hx0) -360f else 360f) * hopT, cx, cy)      // somersault
+        if (hopping && party && !calm) c.rotate((if (hx1 < hx0) -360f else 360f) * hopT, cx, cy)      // somersault
         if (humming) c.rotate(sin(actT * 4.4f) * 7f, cx, ground)
         if (act == "facepalm") c.rotate(-6f * face, cx, ground)
         if (held) c.rotate((swing * 0.6f).coerceIn(-28f, 28f) + sin(clock * 5f) * 3f, cx, cy - r)   // hangs from the finger
@@ -530,7 +534,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
         // body
         p.style = Paint.Style.FILL; p.color = cream()
         rr.set(cx - r * 1.08f, cy - r, cx + r * 1.08f, cy + r); c.drawOval(rr, p)
-        if (!Pal.dark || (party && hopping)) { p.style = Paint.Style.STROKE; p.strokeWidth = d(1.2f); p.color = alpha(0xFF000000.toInt(), if (Pal.dark) 0.45f else 0.22f); c.drawOval(rr, p) }
+        if (!Pal.dark || calm || (party && hopping)) { p.style = Paint.Style.STROKE; p.strokeWidth = d(1.2f); p.color = alpha(0xFF000000.toInt(), if (Pal.dark) 0.45f else 0.22f); c.drawOval(rr, p) }
 
         // headphones
         p.style = Paint.Style.STROKE; p.strokeWidth = d(2.2f); p.strokeCap = Paint.Cap.ROUND

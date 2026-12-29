@@ -311,12 +311,33 @@ object Tik {
             p.getInt("waited", 0), p.getLong("waitedBytes", 0))
     }
 
+    private fun idOf(uri: String) = uri.split('/').let { if (it.size < 4) "" else it[it.size - 3] + "/" + it.last() }     // "video/123"
+    /** everything in TIK's folders, asked in three questions instead of one per download (a shelf can hold hundreds) */
+    private fun filesHere(c: Context): Set<String> {
+        val out = HashSet<String>()
+        for (col in listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)) try {
+            c.contentResolver.query(col, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("%OWO TIK%"), null)
+                ?.use { while (it.moveToNext()) out += idOf(android.content.ContentUris.withAppendedId(col, it.getLong(0)).toString()) }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    /** A to Z the way people read titles: capitals, accents, fancy letters, quotes and emoji at the start don't count; Part 2 before Part 10 */
+    fun aToZ(rows: List<List<String>>, name: (List<String>) -> String): List<List<String>> {
+        val col = android.icu.text.Collator.getInstance().apply { strength = android.icu.text.Collator.PRIMARY }
+        (col as? android.icu.text.RuleBasedCollator)?.let { try { it.numericCollation = true } catch (_: Exception) {} }      // Part 2 before Part 10
+        return rows.map { r ->
+            val t = java.text.Normalizer.normalize(name(r), java.text.Normalizer.Form.NFKC)
+            r to col.getCollationKey(t.dropWhile { !it.isLetterOrDigit() }.ifEmpty { t })
+        }.sortedBy { it.second }.map { it.first }
+    }
+
     /** newest [n] shelf rows whose files still exist (the history file itself is never edited) */
     fun shelfRows(c: Context, n: Int): List<List<String>> {
-        val out = ArrayList<List<String>>()
+        val out = ArrayList<List<String>>(); val here = filesHere(c)
         for (row in history(c).asReversed()) {
             if (BuildConfig.DEBUG && row.getOrNull(4)?.startsWith("demo:") == true) { out += row; if (out.size == n) break; continue }  // test copy screenshots
-            val u = savedUri(c, row) ?: continue
+            val u = row.getOrNull(4)?.takeIf { idOf(it) in here } ?: savedUri(c, row) ?: continue      // only the odd ones are looked up one by one
             out += if (u.isEmpty() || row.getOrNull(4) == u) row else row.take(4) + u + row.drop(5)
             if (out.size == n) break
         }
@@ -339,6 +360,7 @@ object Tik {
     const val PL_MAX = 200
 
     // ---------- SONG SEARCH: type a name, get the song (YouTube's search, titles only: a few KB) ----------
+    const val HITS = 18
     data class Hit(val url: String, val title: String, val who: String, val dur: Int, val thumb: String)
     /** fast way first: YouTube's own search, as its website asks it (~1 s, ~30 KB); the engine only if that fails */
     fun search(c: Context, q: String): List<Hit>? = try { quickSearch(q).takeIf { it.isNotEmpty() } } catch (e: Exception) { Log.w("OwoTik", "quick search", e); null }
@@ -356,7 +378,7 @@ object Tik {
         val d = JSONObject(k.inputStream.bufferedReader().use { it.readText() }); k.disconnect()
         val out = ArrayList<Hit>()
         fun walk(o: Any?) {
-            if (out.size >= 8) return
+            if (out.size >= HITS) return
             when (o) {
                 is JSONObject -> {
                     o.optJSONObject("videoRenderer")?.let { v ->
@@ -379,7 +401,7 @@ object Tik {
 
     private fun engineSearch(c: Context, q: String): List<Hit>? {
         init(c)
-        val r = YoutubeDLRequest("ytsearch8:" + q.trim().take(120)).apply {
+        val r = YoutubeDLRequest("ytsearch$HITS:" + q.trim().take(120)).apply {
             addOption("--flat-playlist"); addOption("-J"); addOption("--no-warnings"); addOption("--socket-timeout", "20")
         }
         val out = try { usingEngine { Engine.ask(c, r) } } catch (e: Exception) { Log.e("OwoTik", "search", e); return null }
@@ -524,16 +546,17 @@ object Tik {
     private fun videoFormat(r: YoutubeDLRequest, h: Int) = r.apply {
         // highest resolution allowed first; at that size prefer H.264 + AAC so it plays everywhere.
         // AV1 is skipped when anything else exists: many budget phones can't play it.
-        addOption("-f", "bestvideo[height<=$h][vcodec!^=av01]+bestaudio/bestvideo[height<=$h]+bestaudio/best[height<=$h]/best")
-        addOption("-S", "res,vcodec:h264,acodec:m4a")
+        // "res" counts the SHORT side: with height, a tall video's "480p" came out as 240 x 426 (checked 2026-12-28; wide ones pick the same as before)
+        addOption("-f", "bestvideo[vcodec!^=av01]+bestaudio/bestvideo+bestaudio/best")
+        addOption("-S", "res:$h,vcodec:h264,acodec:m4a")
     }
 
     /** yt-dlp first, always: an added site only goes through OWO's sniffer while yt-dlp says "unsupported",
      *  so the day a yt-dlp update learns the site, TIK quietly goes back to yt-dlp for it. */
-    fun probe(c: Context, kind: String, h: Int, page: String, job: String? = null): Probe? {
+    fun probe(c: Context, kind: String, h: Int, page: String, job: String? = null, reuse: Boolean = true): Probe? {
         // OPEN IN TIK: the person just watched this page in TIK's browser and it caught the video: use that
         if (kind != "picture") Sites.cached(page)?.let { return probeOne(c, kind, h, page, it, job) }
-        val first = probeOne(c, kind, h, page, page, job)
+        val first = probeOne(c, kind, h, page, page, job, reuse)
         if (kind != "picture" && first != null && first.err.isNotBlank() && why(first.err, page).first == "unsupported" && Sites.added(c, page)) {
             val media = Sites.sniffNow(c, page, kind)
             if (media != null) return probeOne(c, kind, h, page, media, job)
@@ -541,12 +564,30 @@ object Tik {
         return first
     }
 
-    private fun probeOne(c: Context, kind: String, h: Int, page: String, url: String, job: String? = null): Probe? {
+    /** YouTube's answer lists the video AND the sound, so whoever checked one kind already has the other: no second trip.
+     *  The old choice is wiped out of it first, then yt-dlp picks again from the same list. */
+    private fun otherKind(c: Context, url: String, kind: String): File? {
+        if (!isYouTube(url) || kind == "picture") return null
+        val f = freshInfo(c, url, if (kind == "audio") "video" else "audio") ?: return null
+        return try {
+            val d = JSONObject(f.readText()); val a = d.getJSONArray("formats")
+            val own = HashSet<String>(); for (i in 0 until a.length()) a.getJSONObject(i).keys().forEach { own += it }
+            (own + listOf("requested_formats", "requested_downloads", "format", "format_id")).forEach { d.remove(it) }
+            File(f.path + ".both").apply { writeText(d.toString()); setLastModified(f.lastModified()) }
+        } catch (_: Exception) { null }
+    }
+
+    private fun probeOne(c: Context, kind: String, h: Int, page: String, url: String, job: String? = null, reuse: Boolean = true): Probe? {
         init(c)
         val sniffed = url != page                     // the media OWO's sniffer caught on an added site's page
         fun ask(fast: Boolean): YoutubeDLRequest = base(url, fast).apply { addOption("--no-warnings"); addOption("-j"); addOption("--socket-timeout", "20") }
             .also { r -> if (kind == "video") videoFormat(r, h) else r.addOption("-f", "bestaudio/best") }
-        val out = try { usingEngine { Engine.ask(c, ask(true), job) } } catch (e: YoutubeDL.CanceledException) { return null   // a preview closed early
+        val had = if (reuse) otherKind(c, url, kind) else null
+        val saved = had?.let { f -> try { usingEngine { Engine.ask(c, YoutubeDLRequest(listOf()).apply {
+            addOption("--load-info-json", f.absolutePath); addOption("--no-warnings"); addOption("-j")
+            if (kind == "video") videoFormat(this, h) else addOption("-f", "bestaudio/best") }, job) }.takeIf { o -> o.lineSequence().any { it.trimStart().startsWith("{") } }
+        } catch (e: YoutubeDL.CanceledException) { return null } catch (e: Exception) { Log.w("OwoTik", "other kind", e); null } }
+        val out = saved ?: try { usingEngine { Engine.ask(c, ask(true), job) } } catch (e: YoutubeDL.CanceledException) { return null   // a preview closed early
         } catch (e: Exception) {
             if (isYouTube(url)) Log.w("OwoTik", "quick door shut: " + e.message?.takeLast(300))
             if (isYouTube(url)) try { usingEngine { Engine.ask(c, ask(false), job) } } catch (e2: Exception) {   // quick door shut: the usual, slower way
@@ -554,7 +595,8 @@ object Tik {
             else { Log.e("OwoTik", "probe", e); return Probe(null, 0, null, "", "", err = (e.message ?: e.javaClass.simpleName).take(600)) } }
         val line = out.lineSequence().firstOrNull { it.trimStart().startsWith("{") } ?: return null
         val d = try { JSONObject(line) } catch (e: Exception) { return null }
-        try { infoFile(c, url, kind).apply { parentFile?.mkdirs(); writeText(line) } } catch (_: Exception) {}
+        try { infoFile(c, url, kind).apply { parentFile?.mkdirs(); writeText(line)
+            if (saved != null) setLastModified(had.lastModified()) } } catch (_: Exception) {}      // its links are as old as the first check
         val dur = num(d, "duration") ?: 0.0
         val parts = d.optJSONArray("requested_formats")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: listOf(d)
         var tot = 0.0; var ok = true
@@ -564,7 +606,7 @@ object Tik {
         }
         val id = d.optString("id")
         val ex = (d.optString("extractor_key").ifBlank { d.optString("extractor") }).lowercase()
-        return Probe(if (ok && tot > 0) tot.toLong() else null, dur.toInt(), num(d, "height")?.toInt(),
+        return Probe(if (ok && tot > 0) tot.toLong() else null, dur.toInt(), num(d, "height")?.let { minOf(it, num(d, "width") ?: it) }?.toInt(),      // 1080 x 1920 is 1080p to people
             if (id.isNotBlank() && !sniffed) "$ex:$id" else "",
             (if (sniffed) Sites.titleFor(page) else null) ?: d.optString("title", "?").replace('\n', ' '), d.optString("thumbnail"))
     }
@@ -573,13 +615,20 @@ object Tik {
     class Stream(val url: String, val headers: Map<String, String>, val bytes: Long)
     /** picture = null for a song, or when one link carries both picture and sound */
     class Peek(val probe: Probe, val picture: Stream?, val sound: Stream?, val at: Long = System.currentTimeMillis())
+    /** can this one come in pieces, so a part costs only its own data? */
+    fun sendsParts(p: Peek) = p.probe.bytes != null && listOfNotNull(p.picture, p.sound).let { l -> l.isNotEmpty() && l.all { ".googlevideo.com/" in it.url } }
     private val peeks = java.util.concurrent.ConcurrentHashMap<String, Peek>()
 
-    fun peek(c: Context, kind: String, url: String, job: String, fresh: Boolean): Peek? {
+    private val peekTurns = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    /** one at a time per link: switched to Audio while Video was still loading? wait for that answer, it has both */
+    fun peek(c: Context, kind: String, url: String, job: String, fresh: Boolean): Peek? =
+        synchronized(peekTurns.getOrPut(url) { Any() }) { peekNow(c, kind, url, job, fresh) }
+
+    private fun peekNow(c: Context, kind: String, url: String, job: String, fresh: Boolean): Peek? {
         val k = "$kind $url"
         if (!fresh) peeks[k]?.takeIf { System.currentTimeMillis() - it.at < 20 * 60_000L && freshInfo(c, url, kind) != null }?.let { return it }
         peeks.remove(k)
-        val p = probe(c, kind, if (kind == "video") BEST else 0, url, job) ?: return null
+        val p = probe(c, kind, if (kind == "video") BEST else 0, url, job, reuse = !fresh) ?: return null
         if (p.err.isNotBlank()) return Peek(p, null, null)
         val d = try { JSONObject(infoFile(c, url, kind).readText()) } catch (e: Exception) { return Peek(p, null, null) }
         val all = d.optJSONArray("formats")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
@@ -686,15 +735,21 @@ object Tik {
     /** keepPartial = the queue: if Android stops the job, leave the half-done .part files so the
      *  next run (same job id) continues where it stopped instead of starting from 0. */
     fun download(c: Context, kind: String, h: Int, url: String, job: String,
-                 keepPartial: Boolean = false, progress: (Float, String) -> Unit): List<Saved> {
+                 keepPartial: Boolean = false, part: Part? = null, progress: (Float, String) -> Unit): List<Saved> {
         downloading.incrementAndGet()
+        cutting.set(part?.takeIf { kind != "picture" }?.let { Cutting(it, job) })
         // ONE TOTAL %: when OWO's mark will be added, the download fills 0-60 % and the mark 60-100 % (never named on screen)
         val split = if (kind == "video" && Mark.on(c)) 60f else 100f
         val total: (Float, String) -> Unit = { p, line -> progress(if (p < 0) p else (p.coerceAtMost(100f) * split / 100f), line) }
         markProgress.set(if (split < 100f) { f -> progress(split + (100f - split) * f.coerceIn(0f, 1f), "") } else null)
         markStop.set { job in stopped }
-        try { return downloadNow(c, kind, h, url, job, keepPartial, total) } finally { downloading.decrementAndGet(); markProgress.remove(); markStop.remove() }
+        try { return downloadNow(c, kind, h, url, job, keepPartial, total) } finally { downloading.decrementAndGet(); markProgress.remove(); markStop.remove(); cutting.remove() }
     }
+    /** JUST A PART, for the thread that's downloading; [done] = only that piece was fetched, so there is nothing left to cut */
+    private class Cutting(val part: Part, val job: String, var done: Boolean = false)
+    private val cutting = ThreadLocal<Cutting?>()
+    /** the ball can ask for another size than the last check did: forget what that check picked */
+    fun forget(c: Context, url: String, kind: String) { infoFile(c, url, kind).delete() }
     /** the mark's share of the total %, for the thread that's downloading */
     private val markProgress = ThreadLocal<((Float) -> Unit)?>()
     private val markStop = ThreadLocal<(() -> Boolean)?>()          // cancelled while the mark goes on
@@ -708,7 +763,7 @@ object Tik {
         val media = if (kind == "picture") url else Sites.cached(url)          // caught by OPEN IN TIK or an added site's sniffer
             ?: if (!Sites.added(c, url)) url else run { probe(c, kind, h, url); Sites.cached(url) ?: url }   // the ball skips the preview: decide here
         val sniffName = if (media == url) null else
-            (Sites.titleFor(url) ?: Sites.host(url)).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().take(80).ifBlank { Sites.host(url) } + ".%(ext)s"
+            (Sites.titleFor(url) ?: Sites.host(url)).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().bytes(120).trim().ifBlank { Sites.host(url) } + ".%(ext)s"
         // no preview was made (the ball, the queue, a playlist): get the details first, then fetch the file links directly
         fun look() { val p = probe(c, kind, h, url, job); if (job in stopped) throw Failed("cancelled")
             if (p != null && p.err.isNotBlank() && isYouTube(media)) throw Failed(p.err) }      // both of YouTube's doors were already tried
@@ -747,13 +802,13 @@ object Tik {
             when (kind) {
                 "video" -> run(job, videoFormat(src(), h).apply {
                     addOption("--windows-filenames"); addOption("--merge-output-format", "mp4")
-                    addOption("-P", dir.absolutePath); addOption("-o", sniffName ?: "%(uploader,channel&{} - |)s%(title).80s.%(ext)s")   // no uploader: just the title, never "NA - "
+                    addOption("-P", dir.absolutePath); addOption("-o", sniffName ?: "%(uploader,channel&{} - |).60B%(title).120B.%(ext)s")   // no uploader: just the title, never "NA - "
                 }, progress)
                 "audio" -> run(job, src().apply {
                     addOption("--windows-filenames"); addOption("-x"); addOption("--audio-format", "mp3")
                     addOption("--audio-quality", "0"); addOption("--embed-metadata"); addOption("--embed-thumbnail")
                     addOption("--convert-thumbnails", "jpg")
-                    addOption("-P", dir.absolutePath); addOption("-o", sniffName ?: "%(title).80s.%(ext)s")
+                    addOption("-P", dir.absolutePath); addOption("-o", sniffName ?: "%(title).120B.%(ext)s")
                 }, progress)
                 "picture" -> {
                     val p = pictureCheck(url)
@@ -762,11 +817,11 @@ object Tik {
                             dir.listFiles()?.forEach { it.delete() }; false }   // site refused the plain fetch: let yt-dlp try
                     if (direct) Unit
                     else if (p.url != null) run(job, base(p.url!!).apply {
-                        addOption("--windows-filenames"); addOption("-P", dir.absolutePath); addOption("-o", "%(title).80s.%(ext)s")
+                        addOption("--windows-filenames"); addOption("-P", dir.absolutePath); addOption("-o", "%(title).120B.%(ext)s")
                     }, progress)
                     else run(job, base(url).apply {   // last resort: biggest cover/thumbnail picture
                         addOption("--windows-filenames"); addOption("--skip-download"); addOption("--write-thumbnail")
-                        addOption("-P", dir.absolutePath); addOption("-o", "%(title).80s.%(ext)s")
+                        addOption("-P", dir.absolutePath); addOption("-o", "%(title).120B.%(ext)s")
                     }, progress)
                 }
             }
@@ -855,7 +910,7 @@ object Tik {
     private const val LANES = 4
 
     private fun ffPath() = YoutubeDL::class.java.getDeclaredField("ffmpegPath").apply { isAccessible = true }.get(YoutubeDL) as File
-    private fun ffmpeg(vararg a: String) = ProcessBuilder(listOf(ffPath().absolutePath, "-y", "-loglevel", "error") + a).redirectErrorStream(true).apply {
+    fun ffmpeg(vararg a: String): ProcessBuilder = ProcessBuilder(listOf(ffPath().absolutePath, "-y", "-loglevel", "error") + a).redirectErrorStream(true).apply {
         environment()["LD_LIBRARY_PATH"] = YoutubeDL::class.java.getDeclaredField("ENV_LD_LIBRARY_PATH").apply { isAccessible = true }.get(YoutubeDL) as String }
 
     /** plain sound [pcm] (16 bit) to MP3 on several cores: one block per core (20 to 50 seconds each), each starting a few frames early and running a few
@@ -932,6 +987,12 @@ object Tik {
         return at.copyOf(n)
     }
 
+    private fun wholeMp3(raw: File, mp3: File, job: String) {
+        val p2 = ffmpeg("-i", raw.absolutePath, "-vn", "-map_metadata", "-1", "-c:a", "libmp3lame", "-q:a", "0", mp3.absolutePath).redirectOutput(File("/dev/null")).start()
+        while (!p2.waitFor(200, java.util.concurrent.TimeUnit.MILLISECONDS)) if (job in stopped) { p2.destroy(); throw Failed("cancelled") }
+        if (p2.exitValue() != 0 || mp3.length() < 2048) throw IllegalStateException("ffmpeg: mp3")
+    }
+
     /** a song straight from the details: turned into MP3 WHILE it downloads, then cover + tags. Same quality settings as before.
      *  Anything unusual throws, and the caller lets yt-dlp do it instead. */
     private fun directSong(c: Context, info: File, job: String, dir: File, progress: (Float, String) -> Unit): List<Saved> {
@@ -939,6 +1000,8 @@ object Tik {
         val d = JSONObject(info.readText())
         if (d.optJSONArray("requested_formats") != null || !d.optString("url").startsWith("http") || d.optString("protocol") !in listOf("https", "http")) throw IllegalStateException("not a plain download")
         val t0 = System.currentTimeMillis()
+        val k = cutting.get()
+        val door = k?.let { doors(d, listOf(d), it, job, progress) }?.first()       // JUST A PART: only its bytes
         val size = num(d, "filesize")?.toLong() ?: -1L
         val art = File(dir, "cover.jpg")
         val cover = kotlin.concurrent.thread { try { fetchBitmap(d.optString("thumbnail"))?.let { b -> art.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 93, it) } } } catch (_: Exception) { art.delete() } }
@@ -946,6 +1009,13 @@ object Tik {
         val meter = Meter(size) { p, l -> progress(p * 0.96f, l) }
         val sr = num(d, "asr")?.toInt()?.takeIf { it == 44100 || it == 48000 } ?: 44100
         val ch = if (num(d, "audio_channels")?.toInt() == 1) 1 else 2
+        if (door != null) {
+            val got = door.use { Cut.song(it.url, k.part, mp3) { job in stopped } }
+            if (job in stopped) throw Failed("cancelled")
+            if (door.refused != 0) throw IllegalStateException("http ${door.refused}")
+            if (!got) throw IllegalStateException("the piece didn't come out")
+            k.done = true
+        } else {
         val pr = ffmpeg("-i", "pipe:0", "-vn", "-f", "s16le", "-ar", "$sr", "-ac", "$ch", "pipe:1").redirectErrorStream(false).redirectError(File("/dev/null")).start()
         var piped = true; var secs = 0.0; val dead = java.util.concurrent.atomic.AtomicBoolean()
         val conv = kotlin.concurrent.thread(name = "owo-mp3") { try { secs = blocks(pr.inputStream, mp3, sr, ch, num(d, "duration") ?: 0.0, dead) } catch (e: Exception) { if (!dead.get()) Log.w("OwoTik", "blocks", e); secs = 0.0; pr.destroy() } }
@@ -989,16 +1059,15 @@ object Tik {
             val ok = piped && pr.waitFor() == 0 && secs > 0 && mp3.length() > 2048 && secs > (num(d, "duration") ?: 0.0) - 2
             if (!ok) {                                       // anything odd: the whole file, one core, as before
                 Log.w("OwoTik", "song: blocks gave $secs s (piped $piped), converting in one go"); mp3.delete()
-                val p2 = ffmpeg("-i", raw.absolutePath, "-vn", "-map_metadata", "-1", "-c:a", "libmp3lame", "-q:a", "0", mp3.absolutePath).redirectOutput(File("/dev/null")).start()
-                while (!p2.waitFor(200, java.util.concurrent.TimeUnit.MILLISECONDS)) if (job in stopped) { p2.destroy(); throw Failed("cancelled") }
-                if (p2.exitValue() != 0 || mp3.length() < 2048) throw IllegalStateException("ffmpeg: mp3")
+                wholeMp3(raw, mp3, job)
             }
             Log.i("OwoTik", "song: mp3 ready at ${System.currentTimeMillis() - t0} ms, in blocks $ok, $secs s of sound")
         } catch (e: Exception) { dead.set(true); pr.destroy(); throw e }
+        }
         progress(97f, "[EmbedThumbnail]")
         cover.join(8000)
         fun s(vararg k: String) = k.firstNotNullOfOrNull { n -> (d.optJSONArray(n)?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } } ?: d.optString(n)).takeIf { it.isNotBlank() && it != "null" } }
-        val name = d.optString("title", "song").take(80).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().ifBlank { "song" }
+        val name = d.optString("title", "song").bytes(120).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().ifBlank { "song" }
         val final = File(dir, "$name.mp3")
         val tags = listOf("title" to s("track", "title"), "artist" to s("artists", "artist", "creator", "uploader", "channel"), "album" to s("album"),
             "date" to s("release_date", "upload_date"), "genre" to s("genre"), "comment" to s("webpage_url")).flatMap { (k, v) -> if (v == null) emptyList() else listOf("-metadata", "$k=${v.replace('\n', ' ')}") }
@@ -1020,6 +1089,7 @@ object Tik {
         val parts = d.optJSONArray("requested_formats")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: listOf(d)
         if (parts.isEmpty() || parts.size > 2 || parts.any { it.optString("url").isBlank() || it.optString("protocol", "https") !in listOf("https", "http") })
             throw IllegalStateException("not a plain download")
+        cutting.get()?.let { k -> piece(c, d, parts, k, job, dir, progress)?.let { return listOf(publish(c, it, "video")) } }
         val sizes = parts.map { num(it, "filesize")?.toLong() ?: -1L }             // exact only: an estimate would cut the file short
         val total = parts.map { (num(it, "filesize") ?: num(it, "filesize_approx"))?.toLong() ?: -1L }.takeIf { l -> l.all { it > 0 } }?.sum() ?: -1L   // for the bar
         val t0 = System.currentTimeMillis()
@@ -1030,8 +1100,7 @@ object Tik {
         parts.mapIndexed { i, f -> kotlin.concurrent.thread { try { pull(f, files[i], sizes[i], job, meter, wrong) } catch (e: Exception) { wrong.compareAndSet(null, e) } } }.forEach { it.join() }
         wrong.get()?.let { throw it }
         Log.i("OwoTik", "direct: ${fmtSize(meter.got.get())} in ${System.currentTimeMillis() - t0} ms")
-        val who = d.optString("uploader").ifBlank { d.optString("channel") }
-        val name = ((if (who.isNotBlank()) "$who - " else "") + d.optString("title", "video").take(80)).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().ifBlank { "video" }
+        val name = videoName(d)
         val final = File(dir, "$name." + (if (files.size == 2) "mp4" else d.optString("ext", "mp4")))
         if (files.size == 1) files[0].renameTo(final)
         else {
@@ -1047,6 +1116,30 @@ object Tik {
         }
         progress(100f, "")
         return listOf(publish(c, final, "video"))
+    }
+
+    private fun videoName(d: JSONObject): String { val who = d.optString("uploader").ifBlank { d.optString("channel") }
+        return ((if (who.isNotBlank()) "${who.bytes(57).trim()} - " else "") + d.optString("title", "video").bytes(120)).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().ifBlank { "video" } }
+
+    /** JUST A PART of a YouTube video: only that piece's bytes are fetched. null = not possible here (another site): the whole file comes, and publish() cuts it */
+    private fun piece(c: Context, d: JSONObject, parts: List<JSONObject>, k: Cutting, job: String, dir: File, progress: (Float, String) -> Unit): File? {
+        val doors = doors(d, parts, k, job, progress) ?: return null
+        try {
+            val out = File(dir, videoName(d) + ".mp4")
+            val ok = Cut.video(doors[0].url, doors.last().url, k.part, dir, out, { job in stopped }) { progress(90f + it * 10f, "[Merger]") }
+            if (job in stopped) throw Failed("cancelled")
+            doors.firstOrNull { it.refused != 0 }?.let { throw IllegalStateException("http ${it.refused}") }
+            if (!ok) { out.delete(); throw IllegalStateException("the piece didn't come out") }
+            k.done = true; progress(100f, "")
+            return out
+        } finally { doors.forEach { it.close() } }
+    }
+    private fun doors(d: JSONObject, parts: List<JSONObject>, k: Cutting, job: String, progress: (Float, String) -> Unit): List<Cut.Door>? {
+        val sizes = parts.map { num(it, "filesize")?.toLong() ?: return null }
+        if (parts.any { ".googlevideo.com/" !in it.getString("url") }) return null
+        val dur = num(d, "duration") ?: return null
+        val meter = Meter((sizes.sum() * (k.part.secs + 5) / dur).toLong().coerceIn(1, sizes.sum())) { p, l -> progress(minOf(p, 100f) * 0.9f, l) }
+        return parts.mapIndexed { i, f -> Cut.Door(sizes[i], { job in stopped }, { n -> meter.add(n) }, { awaitNet(job) }) { r -> openPart(f, r) } }
     }
 
     private fun run(job: String, r: YoutubeDLRequest, progress: (Float, String) -> Unit) {
@@ -1092,13 +1185,53 @@ object Tik {
         return if (rest.trimStart().startsWith(who, ignoreCase = true)) rest.trimStart() else name
     }
 
-    fun publish(c: Context, f0: File, kind: String): Saved {
+    /** Reddit calls its silent clips ".gif", but they are MP4s: go by what's inside, or no gallery plays them */
+    private fun realKind(f: File): File {
+        if (f.extension.lowercase() !in listOf("gif", "bin", "unknown_video")) return f
+        val h = ByteArray(8); try { f.inputStream().use { it.read(h) } } catch (_: Exception) { return f }
+        if (String(h, 4, 4, Charsets.ISO_8859_1) != "ftyp") return f
+        val to = File(f.parentFile, f.nameWithoutExtension + ".mp4"); return if (f.renameTo(to)) to else f
+    }
+    /** the whole file is here (a site that can't send just a piece): cut the piece out of it */
+    private fun cutHere(f: File, k: Cutting, stop: () -> Boolean): File {
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: ""
+        val dir = File(f.parentFile, "cut").apply { mkdirs() }
+        val out = File(dir, f.nameWithoutExtension + if (mime.startsWith("audio/")) ".mp3" else ".mp4")
+        val ok = if (mime.startsWith("audio/")) Cut.mp3(f, k.part, out, stop) else if (mime.startsWith("video/")) Cut.video(f.path, f.path, k.part, dir, out, stop) else return f
+        if (stop()) throw Failed("cancelled")
+        if (!ok) throw Failed("couldn't cut that part out")
+        f.delete(); k.done = true
+        return out
+    }
+
+    /** the file's name tells whoever receives it where it came from: "Title - Download more with OWO TIK.mp4" */
+    /** a file name holds 255 BYTES (Japanese takes 3 a letter, emoji 4), and Android wants ~20 of them for ".pending-…-" while saving, + " (1)" */
+    private const val NAME_MAX = 225
+    /** the start of a text, at most [n] bytes, never half an emoji */
+    private fun String.bytes(n: Int): String { var i = 0; var used = 0
+        while (i < length) { val cp = codePointAt(i); val b = if (cp < 0x80) 1 else if (cp < 0x800) 2 else if (cp < 0x10000) 3 else 4
+            if (used + b > n) break; used += b; i += Character.charCount(cp) }
+        return substring(0, i) }
+    private const val NAME_TAG = " - Download more with OWO TIK"
+    fun plainName(name: String) = name.substringAfterLast('/').substringBeforeLast('.').removeSuffix(NAME_TAG).trim()
+    fun taggedName(name: String, piece: String = ""): String {
+        val dot = name.lastIndexOf('.')
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var stem = (if (dot > 0) name.substring(0, dot) else name).removeSuffix(NAME_TAG).trimEnd()
+        // some alphabets use 3-4 bytes per letter: a long title gives way, never the tag
+        while (stem.isNotEmpty() && (stem + piece + NAME_TAG + ext).toByteArray().size > NAME_MAX) stem = stem.substring(0, stem.offsetByCodePoints(stem.length, -1))
+        return stem.trimEnd() + piece + NAME_TAG + ext
+    }
+
+    fun publish(c: Context, given: File, kind: String): Saved {
         val stop = markStop.get() ?: { false }
+        val k = cutting.get()
+        val f0 = realKind(given).let { f -> if (k == null || k.done) f else cutHere(f, k, stop) }
         val f = if ((MimeTypeMap.getSingleton().getMimeTypeFromExtension(f0.extension.lowercase()) ?: "").startsWith("video/"))
             Mark.apply(c, f0, stop) { markProgress.get()?.invoke(it) } else f0   // OWO's corner mark, quietly
         if (stop()) throw Failed("cancelled")
         val ext = f.extension.lowercase()
-        val display = tidyName(f.name)
+        val display = taggedName(tidyName(f.name), k?.part?.filed.orEmpty())
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
         val (coll, folder) = when {
             mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/OWO TIK"

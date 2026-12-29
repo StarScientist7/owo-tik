@@ -267,7 +267,7 @@ object Mark {
         val t0 = System.currentTimeMillis(); val log = StringBuilder(); fun lap(n: String) { log.append(" $n ${System.currentTimeMillis() - t0}") }
         fun no(why: String): Boolean { android.util.Log.i("OwoTik", "mark ends: whole video instead ($why)$log"); return false }
         if (i.w % 2 != 0 || i.h % 2 != 0) return no("odd size")
-        val dUs = i.ms * 1000L; val edge = (EDGE * 1_000_000).toLong() + 50_000
+        val dUs = i.ms * 1000L; val edge = (EDGE * 1_000_000).toLong() + 50_000; val tall = i.h > i.w
         val x = android.media.MediaExtractor()
         val k1: Long; val k2: Long; val mid: Long
         try {
@@ -289,6 +289,10 @@ object Mark {
             }
             x.seekTo(edge, android.media.MediaExtractor.SEEK_TO_NEXT_SYNC); k1 = here() ?: return no("no clean start near the beginning")
             x.seekTo(dUs - edge, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC); k2 = here() ?: return no("no clean start near the end")
+            // TALL videos: Media3 films the ends lying down and adds a "turn me" tag, and the joined file has room for only one tag, so the
+            // untouched middle got turned too (2.6 did that). Their ends are made upright by ffmpeg instead, unless the video is so short
+            // that the chip does all of it sooner.
+            if (tall && (k1 + dUs - k2) / 1e6 * SOFT > dUs / 1e6 * CHIP) return no("tall and short")
             x.seekTo((k1 + k2) / 2, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC); mid = x.sampleTime
         } finally { x.release() }
         lap("scan")
@@ -303,9 +307,19 @@ object Mark {
         if (p.any { !it.exists() } || File(dir, "p3.mp4").exists()) return no("pieces")
         val bits = max(2_000_000, (i.bps * 1.3).toInt()).coerceAtMost(14_000_000)        // the ends are tiny: give them room to look like the middle
         val done = arrayOf(File(dir, "a.mp4"), File(dir, "b.mp4")); val ok = BooleanArray(2); val part = FloatArray(2)
+        if (tall) frames(c, i.w, dir, dUs / 1e6f, dark)
         fun one(n: Int) {
             val src = p[n * 2]; val pi = info(src) ?: return
             if (BuildConfig.DEBUG && refuse.getAndDecrement() > 0) return
+            if (tall) {
+                val pics = if (n == 0) listOf("-framerate", "$FPS", "-i", File(dir, "f%03d.png").absolutePath)
+                    else listOf("-framerate", "$FPS", "-itsoffset", "%.6f".format(java.util.Locale.US, dUs / 1e6 - tailLen - 0.1 - k2 / 1e6), "-i", File(dir, "o%03d.png").absolutePath)
+                // every picture keeps its own time (passthrough), and never more pictures than went in
+                ok[n] = ffmpeg(listOf("-i", src.absolutePath) + pics + listOf("-filter_complex", "[0:v][1:v]overlay=main_w-overlay_w:0:eof_action=repeat:format=yuv420,format=yuv420p[v]",
+                    "-map", "[v]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-enc_time_base", "1:90000", "-fps_mode", "passthrough",
+                    "-frames:v", "${pictures(src)}", "-video_track_timescale", "90000", done[n].absolutePath))
+                part[n] = 1f; return
+            }
             val raw = File(dir, "raw$n.mp4"); val padX = up16(pi.w) - pi.w; val padY = up16(pi.h) - pi.h
             ok[n] = try { media3(c, src, raw, pi, dark, { part[n] = it }, if (n == 0) 0f else k2 / 1e6f, dUs / 1e6f, bits) &&
                 (if (padX + padY == 0) raw.renameTo(done[n]) else ffmpeg(listOf("-i", raw.absolutePath, "-map", "0:v:0", "-c", "copy", "-bsf:v", "h264_metadata=crop_right=$padX:crop_bottom=$padY",
@@ -328,12 +342,24 @@ object Mark {
         val o = if (joined) info(dst) else null
         return if (!joined) no("join") else if (o?.w != i.w || o.h != i.h) no("size ${o?.w}x${o?.h}") else inStep(dst, listOf(k1, mid, k2)) || no("out of step")
     }
+    /** rough seconds of work per second of video, same size of picture: ffmpeg on the processor, Media3 on the video chip (KL5, 1080p) */
+    private const val SOFT = 1.6; private const val CHIP = 0.43
+    private fun pictures(f: File): Int {
+        val x = android.media.MediaExtractor()
+        try { x.setDataSource(f.absolutePath); x.selectTrack((0 until x.trackCount).first { x.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)!!.startsWith("video/") })
+            var n = 0; while (x.sampleTime >= 0) { n++; if (!x.advance()) break }; return n
+        } finally { x.release() }
+    }
     /** the untouched part must sit exactly where it sat in the original, or sound and picture drift apart */
     private fun inStep(out: File, keys: List<Long>): Boolean {
         val x = android.media.MediaExtractor()
         try {
             x.setDataSource(out.absolutePath)
-            x.selectTrack((0 until x.trackCount).firstOrNull { x.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)!!.startsWith("video/") } ?: return false)
+            val v = (0 until x.trackCount).firstOrNull { x.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)!!.startsWith("video/") } ?: return false
+            // the middle has no "turn me" tag, so the joined file must not have one either
+            val mf = x.getTrackFormat(v); if (mf.containsKey(android.media.MediaFormat.KEY_ROTATION) && mf.getInteger(android.media.MediaFormat.KEY_ROTATION) != 0) {
+                android.util.Log.w("OwoTik", "mark ends: the middle would be turned"); return false }
+            x.selectTrack(v)
             for (k in keys) { x.seekTo(k, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                 if (kotlin.math.abs(x.sampleTime - k) > 5_000) { android.util.Log.w("OwoTik", "mark ends: out of step at $k (${x.sampleTime})"); return false } }
             return keys.isNotEmpty()

@@ -36,7 +36,8 @@ for line in asks:
         try:
             p = yt_dlp.parse_options(q['args'])
             with yt_dlp.YoutubeDL(p.ydl_opts) as y:
-                code = y.download(p.urls) or 0
+                saved = p.options.load_info_filename              # answer from details fetched earlier: no internet needed
+                code = (y.download_with_info_file(saved) if saved else y.download(p.urls)) or 0
         except SystemExit as e:
             code = e.code if isinstance(e.code, int) else 1
         except yt_dlp.utils.DownloadError as e:

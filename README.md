@@ -27,7 +27,9 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 - **Share → OWO TIK** from TikTok, YouTube or any app; clipboard links fill in automatically
 - **Video** up to 1080p MP4 (H.264 + AAC, plays everywhere) · **Audio** MP3 with cover art and tags · **Picture** at original quality
 - **Song search:** type a name instead of pasting a link
-- **Listen or watch first:** tap ▶ on a search result to preview it before you download. On mobile data, TIK asks first
+- **Listen or watch first:** tap ▶ on a search result to preview it before you download, and switch between video, audio and picture right there. On mobile data, TIK asks first
+- **Just a part of it:** pick a start and an end, and keep only that piece
+- **The show goes on:** the preview keeps playing when you leave TIK or the screen goes off, and goes quiet for calls
 - **OWO dances to the song** in the preview: somersaults for a lively one, a slow sway for a sad one
 - **WhatsApp Status saver:** see a status full screen, save it, or repost it
 - **Data preview** before every download, with step-down quality
@@ -37,14 +39,14 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 - Live progress with speed and ETA, runs in the background, with **Open** when done
 - Saves to `Movies/`, `Music/`, `Pictures/` → `OWO TIK`, so your gallery and music player see the files
 - **A media lab look:** video is a **film strip** that rolls while it downloads, audio is a **vinyl record** that spins with its cover art while the tonearm glides inward, and a picture is a **Polaroid** that develops from grey to colour
-- **Your shelf:** recent downloads as reels, records and Polaroids with real thumbnails (songs show their cover art); tap one to open it
+- **Your shelf:** all your downloads, newest first or A to Z, as reels, records and Polaroids with real thumbnails (songs show their cover art); tap one to open it
 - **Meet OWO:** a little character who lives in the header. He hums, naps at night, DJs, takes photos and looks at your favourite downloads on a hologram. He comments on what you do ("enjoy your song 🎧"), celebrates every 5th download, and shares a fun fact if you're idle. Tap him to say hi, or pick him up and drop him
 - **A short tour** on first launch, and occasional "did you know?" tips
 - **Sounds** for paste, saved and failed (quiet when your phone is on silent; switch them off in About)
 - Files you deleted in the gallery disappear from the shelf too
 - Follows the phone's light / dark mode
 - **Updates itself:** when a new version is out, it offers it in the app (no GitHub hunting). On free Wi-Fi it downloads the update in the background, so installing is one tap
-- **yt-dlp stays fresh by itself**, and the **Update yt-dlp** button is there if a site changes and downloads break
+- **yt-dlp stays fresh by itself**, so downloads keep working when a site changes
 - Works with [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
 
 ## Install
@@ -52,7 +54,7 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 1. Download the latest APK from **[Releases](../../releases)**: pick `arm64-v8a` (most phones) or `armeabi-v7a` (older 32-bit phones).
 2. Open it and allow "install unknown apps" when Android asks.
 3. First launch takes a few seconds while the engine unpacks.
-4. If downloads fail, tap **UPDATE yt-dlp** first.
+4. If a download fails, connect to Wi-Fi, open TIK again so it can refresh itself, then retry.
 
 > On TECNO / Infinix / itel (HiOS/XOS) and some other phones, set **App info → Battery → No restrictions** so the background queue isn't killed.
 

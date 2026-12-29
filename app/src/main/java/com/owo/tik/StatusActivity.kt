@@ -353,15 +353,17 @@ class StatusActivity : Activity() {
         var player: android.widget.VideoView? = null
         if (video) {
             val v = android.widget.VideoView(this)
-            v.setOnPreparedListener { mp -> mp.isLooping = true; mp.setVolume(0f, 0f); v.tag = mp; v.start() }
+            var loud = true                                              // starts with sound (STAR, 2026-12-28); the button mutes it
+            fun volume(mp: android.media.MediaPlayer) = try { mp.setVolume(if (loud) 1f else 0f, if (loud) 1f else 0f) } catch (_: Exception) {}
+            v.setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)      // their music comes back afterwards
+            v.setOnPreparedListener { mp -> mp.isLooping = true; volume(mp); v.tag = mp; v.start() }
             v.setOnErrorListener { _, _, _ -> true }
             v.setVideoURI(src); player = v
             root.addView(v, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
-            root.addView(label("🔇 tap for sound", 13f, android.graphics.Color.WHITE, Fonts.medium).apply {
+            root.addView(label("🔊 tap to mute", 13f, android.graphics.Color.WHITE, Fonts.medium).apply {
                 setPadding(dpi(12), dpi(8), dpi(12), dpi(8)); background = shape(alpha(android.graphics.Color.BLACK, 0.5f), dp(16f))
                 setOnClickListener { val mp = v.tag as? android.media.MediaPlayer ?: return@setOnClickListener
-                    val on = text.startsWith("🔇"); try { mp.setVolume(if (on) 1f else 0f, if (on) 1f else 0f) } catch (_: Exception) {}
-                    text = if (on) "🔊 sound on" else "🔇 tap for sound" }
+                    loud = !loud; volume(mp); text = if (loud) "🔊 tap to mute" else "🔇 tap for sound" }
             }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(14), dpi(14), 0) })
         } else {
             val img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }

@@ -103,6 +103,22 @@ fun Context.btn(t: String, kind: Btn = Btn.BLACK, click: () -> Unit) =
         setOnClickListener { click() }
     }
 
+/** VIDEO | AUDIO | PICTURE: says which one you're looking at, and changes it with one tap. Returns the row and a "show this one" call */
+fun Context.kindSwitch(now: String, pick: (String) -> Unit): Pair<View, (String) -> Unit> {
+    val row = LinearLayout(this).apply { background = shape(alpha(Pal.ink, 0.07f), dp(25f)); setPadding(dpi(4), dpi(4), dpi(4), dpi(4)) }
+    var on = now
+    val pills = listOf("video" to "Video", "audio" to "Audio", "picture" to "Picture").map { (k, name) ->
+        k to label(name, 14.5f, Pal.ink, Fonts.bold).apply { gravity = Gravity.CENTER; maxLines = 1; contentDescription = name
+            setOnClickListener { if (on != k) { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); pick(k) } } }
+            .also { row.addView(it, lin(0, dpi(42), 1f)) }
+    }
+    val show = { k: String -> on = k
+        for ((n, v) in pills) { v.isSelected = n == k; v.setTextColor(if (n == k) Color.WHITE else Pal.ink)
+            v.background = ripple(if (n == k) shape(Pal.red, dp(21f)) else null, dp(21f)) } }
+    show(now)
+    return row to show
+}
+
 @Suppress("DEPRECATION")
 fun Activity.studioWindow() {
     window.statusBarColor = Color.TRANSPARENT
