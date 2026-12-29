@@ -419,7 +419,7 @@ class StatusActivity : Activity() {
     private fun repost(u: Uri, video: Boolean, pkg0: String?) {
         val pkg = (pkg0 ?: "com.whatsapp").takeIf { installed(it) } ?: apps.map { it.pkg }.firstOrNull { installed(it) }
         val send = Intent(Intent.ACTION_SEND).setType(if (video) "video/*" else "image/*")
-            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_STREAM, u).putExtra(Intent.EXTRA_TEXT, Spread.caption(this)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             if (pkg != null) startActivity(Intent(send).setPackage(pkg)) else startActivity(Intent.createChooser(send, "Repost"))
             android.widget.Toast.makeText(this, "Tap \"My status\" at the top ✓", android.widget.Toast.LENGTH_LONG).show()

@@ -32,6 +32,10 @@ Too much? Tap **Lower** for 720p / 480p / 360p and see the new size. On mobile d
 - **The show goes on:** the preview keeps playing when you leave TIK or the screen goes off, and goes quiet for calls
 - **OWO dances to the song** in the preview: somersaults for a lively one, a slow sway for a sad one
 - **WhatsApp Status saver:** see a status full screen, save it, or repost it
+- **Made for your Status:** share any save, or turn it into a clip of up to 40 seconds: a song becomes a spinning record, a video keeps its own picture, and OWO dances along
+- **OWO stickers** for WhatsApp, for everyday chats
+- **Easy to pass on:** a QR code to scan, a link, or the app itself sent phone to phone with no data
+- **Cards worth showing off:** your year in TIK, and how much mobile data the Wi-Fi queue saved you
 - **Data preview** before every download, with step-down quality
 - **"You already downloaded this"** warning, even when the link looks different (`youtu.be`, `?si=` tracking, Shorts…)
 - **Unmetered-Wi-Fi queue**: uses Android's JobScheduler; half-finished downloads resume instead of starting over
@@ -85,6 +89,8 @@ To power the **♥ love tracker** in About (how many phones use OWO TIK right no
 - once a day: the app version, your country (from the mobile network or SIM, not GPS), phone model, Android version, how many times you opened the app, and how many files you saved that day
 - while the app is on screen: a tiny "I'm here" ping every 3 seconds, so the live count stays accurate (about 2 MB per hour of screen time; nothing when the app is closed)
 - when you use **Add a site**: just the website's name (for example `example.com`), once per phone, so STAR can see which sites people want most. Never the link or the video
+
+When you share a file, a card or the link, TIK fills in a short text with the download page's address and your invite code. You can edit or delete it before you send. TIK never sends anything by itself, and never looks at your contacts.
 
 Only the developer can read the daily numbers; other phones only see the two totals in the love tracker.
 

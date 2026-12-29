@@ -22,7 +22,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -175,7 +174,7 @@ class BubbleService : Service() {
 
         // link: from the clipboard
         // couldn't copy this app's video: an old link from earlier is not what the user means
-        val copied = Tik.findLink(clipText)?.takeUnless { strict && System.currentTimeMillis() - clipAt > 30_000L }
+        val copied = Tik.findLink(clipText)?.takeUnless { Spread.ours(it) }?.takeUnless { strict && System.currentTimeMillis() - clipAt > 30_000L }
         val link = copied
         val hasLink = link != null
         var grown: () -> Unit = {}                                        // the menu got taller or shorter: keep all of it on screen
@@ -323,11 +322,11 @@ class BubbleService : Service() {
 
         private fun startBob() {
             if (bob?.isRunning == true) return
-            bob = ValueAnimator.ofFloat(-c.dp(2f), c.dp(2f)).apply {
-                duration = 1600
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                interpolator = AccelerateDecelerateInterpolator()
+            // three little bobs, then it rests. It used to bob forever: 60 pictures a second, half a processor core, all day long
+            bob = ValueAnimator.ofFloat(0f, -c.dp(2f), 0f, c.dp(2f), 0f).apply {
+                duration = 3200
+                repeatCount = 2
+                interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener { translationY = it.animatedValue as Float }
                 start()
             }

@@ -807,6 +807,7 @@ object Tik {
                 "audio" -> run(job, src().apply {
                     addOption("--windows-filenames"); addOption("-x"); addOption("--audio-format", "mp3")
                     addOption("--audio-quality", "0"); addOption("--embed-metadata"); addOption("--embed-thumbnail")
+                    addOption("--parse-metadata", "${Spread.SONG_NOTE}:%(meta_comment)s")
                     addOption("--convert-thumbnails", "jpg")
                     addOption("-P", dir.absolutePath); addOption("-o", sniffName ?: "%(title).120B.%(ext)s")
                 }, progress)
@@ -1070,7 +1071,7 @@ object Tik {
         val name = d.optString("title", "song").bytes(120).replace(Regex("[%/\\\\:*?\"<>|\\n]"), " ").trim().ifBlank { "song" }
         val final = File(dir, "$name.mp3")
         val tags = listOf("title" to s("track", "title"), "artist" to s("artists", "artist", "creator", "uploader", "channel"), "album" to s("album"),
-            "date" to s("release_date", "upload_date"), "genre" to s("genre"), "comment" to s("webpage_url")).flatMap { (k, v) -> if (v == null) emptyList() else listOf("-metadata", "$k=${v.replace('\n', ' ')}") }
+            "date" to s("release_date", "upload_date"), "genre" to s("genre"), "comment" to Spread.SONG_NOTE + (s("webpage_url")?.let { " · $it" } ?: "")).flatMap { (k, v) -> if (v == null) emptyList() else listOf("-metadata", "$k=${v.replace('\n', ' ')}") }
         val pic = art.length() > 500
         val p3 = ffmpeg("-i", mp3.absolutePath, *(if (pic) arrayOf("-i", art.absolutePath, "-map", "0:a", "-map", "1:v", "-disposition:v", "attached_pic", "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)") else arrayOf()),
             "-c", "copy", "-id3v2_version", "3", *tags.toTypedArray(), final.absolutePath).start()
@@ -1150,9 +1151,18 @@ object Tik {
         if (res.exitCode != 0) throw Failed(res.err.lines().lastOrNull { it.contains("ERROR") } ?: "yt-dlp exit ${res.exitCode}")
     }
 
+    /** a picture's name out of its link: "Test%20sunset.jpg" is "Test sunset.jpg" to a person */
+    fun linkName(path: String, ctype: String): String {
+        val raw = android.net.Uri.decode(path.substringAfterLast('/').substringBefore(':'))
+            .replace(Regex("[/\\\\\\p{Cntrl}\uFFFD]"), " ").trim().trimStart('.').ifBlank { "picture" }
+        val own = raw.substringAfterLast('.', "").lowercase().takeIf { it.length in 2..5 && MimeTypeMap.getSingleton().getMimeTypeFromExtension(it)?.startsWith("image/") == true }
+        val stem = if (own != null) raw.substringBeforeLast('.') else raw          // "Dr. No" and "photo.php" have no picture ending of their own
+        val ext = own ?: ctype.substringAfter("image/", "").substringBefore(';').substringBefore('+').trim().replace("jpeg", "jpg").ifBlank { "jpg" }
+        return stem.bytes(180).trimEnd() + "." + ext
+    }
+
     private fun fetch(url: String, ctype: String, dir: File, progress: (Float, String) -> Unit) {
-        var name = URL(url).path.substringAfterLast('/').substringBefore(':').ifBlank { "picture" }
-        if ('.' !in name) name += "." + ctype.removePrefix("image/").substringBefore(';').replace("jpeg", "jpg").ifBlank { "jpg" }
+        val name = linkName(URL(url).path, ctype)
         var k: HttpURLConnection
         var tries = 0
         while (true) {   // a busy site (429/503) asks us to wait: wait as long as it says (max 10 s), up to 3 tries

@@ -46,6 +46,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- a friend's invite link, from the download page's "Open TIK" button -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="owotik" android:host="invite" />
+            </intent-filter>
         </activity>
 
         <service android:name=".DownloadService"
@@ -94,6 +101,10 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_queue_widget" />
         </receiver>
+        <receiver android:name=".SentReceiver" android:exported="false" />
+        <!-- OWO's stickers: only WhatsApp can read them -->
+        <provider android:name=".StickerProvider" android:authorities="${applicationId}.stickers"
+            android:exported="true" android:readPermission="com.whatsapp.sticker.READ" />
             <!-- Share > Send the app itself: serves the copied APK to the app the user picks -->
         <provider android:name=".ApkProvider" android:authorities="${applicationId}.apkshare"
             android:exported="false" android:grantUriPermissions="true" />

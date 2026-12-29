@@ -12,10 +12,9 @@ import android.view.View
 object ShareApp {
     const val NAME = "OWO TIK"
     private const val LINE = "OWO TIK saves videos, songs and pictures from a link in almost any app, in the best quality, and shows the data cost first. Free, no ads:"
-    private const val LINK = "https://starscientist7.github.io/owo/#tik"
     fun send(a: Activity) {
         val i = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, NAME).putExtra(Intent.EXTRA_TEXT, "$LINE\n$LINK" + codeLine(a))
+            .putExtra(Intent.EXTRA_SUBJECT, NAME).putExtra(Intent.EXTRA_TEXT, "$LINE\n${Spread.link(a)}" + codeLine(a))
         try { a.startActivity(Intent.createChooser(i, "Share $NAME")) } catch (e: Exception) { }
     }
 
@@ -46,7 +45,7 @@ object ShareApp {
             val uri = android.net.Uri.parse("content://${a.packageName}.apkshare/${out.name}")
             val i = Intent(Intent.ACTION_SEND).setType("application/vnd.android.package-archive")
                 .putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_TEXT, "$NAME, the app itself. Open the file to install it (allow installs from this app if Android asks). If it won't install: $LINK" + codeLine(a))
+                .putExtra(Intent.EXTRA_TEXT, "$NAME, the app itself. Open the file to install it (allow installs from this app if Android asks). If it won't install: ${Spread.link(a)}" + codeLine(a))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             i.clipData = android.content.ClipData.newRawUri(out.name, uri)
             a.startActivity(Intent.createChooser(i, "Send $NAME").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); true
@@ -54,16 +53,16 @@ object ShareApp {
     } catch (e: Exception) { false }
 }
 
-/** hands the copied APK (cache/apk/<name>.apk) or a brag card (cache/card/<name>.png) to the app the user picked; read-only, nothing else is reachable */
+/** hands the copied APK (cache/apk/<name>.apk) or a card (cache/card/<name>.png or .mp4) to the app the user picked; read-only, nothing else is reachable */
 class ApkProvider : android.content.ContentProvider() {
     private fun file(uri: android.net.Uri): java.io.File? {
         val name = uri.lastPathSegment ?: return null
         if (name.contains('/')) return null
-        val dir = when { name.endsWith(".apk") -> "apk"; name.endsWith(".png") -> "card"; else -> return null }
+        val dir = when { name.endsWith(".apk") -> "apk"; name.endsWith(".png") || name.endsWith(".mp4") -> "card"; else -> return null }
         return java.io.File(java.io.File(context!!.cacheDir, dir), name).takeIf { it.isFile }
     }
     override fun onCreate() = true
-    override fun getType(uri: android.net.Uri) = if (uri.lastPathSegment?.endsWith(".png") == true) "image/png" else "application/vnd.android.package-archive"
+    override fun getType(uri: android.net.Uri) = when (uri.lastPathSegment?.substringAfterLast('.')) { "png" -> "image/png"; "mp4" -> "video/mp4"; else -> "application/vnd.android.package-archive" }
     override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("read only")
         val f = file(uri) ?: throw java.io.FileNotFoundException()

@@ -128,6 +128,7 @@ class MainActivity : Activity() {
     private var etaT0 = 0L; private var etaP0 = 0f; private var etaShown = 0L; private var lastBps = 0.0; private var bpsAt = 0L; private var lastExtra = ""
     private lateinit var gFill: View
     private lateinit var btnOpen: TextView
+    private lateinit var btnShare: TextView
     // shelf
     private lateinit var shelf: LinearLayout
     private val thumbs = LruCache<String, Bitmap>(40)
@@ -323,7 +324,8 @@ class MainActivity : Activity() {
         prog.addView(gSlow, lin(MATCH, WRAP).apply { topMargin = dpi(6) })
         btnOpen = btn("Open") { Bus.saved?.let { s -> try { startActivity(DownloadService.openIntent(s)) }
             catch (e: Exception) { say("No app on this phone can open ${s.mime}") } } }.apply { visibility = View.GONE }
-        prog.addView(btnOpen, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
+        btnShare = btn("Share", Btn.OUTLINE) { Bus.saved?.let { s -> shareSave(s.uri, s.mime, Tik.plainName(s.name)) } }.apply { visibility = View.GONE }
+        prog.addView(LinearLayout(this).apply { addView(btnOpen, lin(0, WRAP, 1f)); addView(btnShare, lin(0, WRAP, 1f).apply { marginStart = dpi(10) }) }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
         col.addView(prog, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
 
         status = label("", 14f, Pal.muted).apply { setLineSpacing(0f, 1.25f) }
@@ -352,6 +354,8 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)   // welcome waits for the answer
         else scroll.postDelayed({ welcomeOrTip() }, 600)
+        invited = b?.getString("invited")
+        if (b != null || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) { if (Spread.codeFrom(intent) != null) intent.data = null }     // reopened from the recents list: that link was used already
         takeShared(intent)
         if (intent?.getStringExtra("owo_widget") == "paste") widgetPaste = true
         if (Tik.queue(this).isNotEmpty()) QueueJob.schedule(this)   // safety net: re-arm the queue
@@ -362,10 +366,27 @@ class MainActivity : Activity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); takeShared(i); if (i.getStringExtra("owo_widget") == "paste") widgetPaste = true }
     private var widgetPaste = false
 
+    /** the code out of a friend's link, until its question has been shown: What's new or any other open sheet goes first */
+    private var invited: String? = null
+    private val asking = object : Runnable { override fun run() {
+        val code = invited
+        if (code == null || isFinishing || isDestroyed || !onScreen) return             // back on screen: onResume asks again
+        if (WhatsNew.waiting(this@MainActivity) || Sheets.up(this@MainActivity)) { owo.postDelayed(this, 700); return }
+        if (Love.canThankFriend(this@MainActivity)) inviteAskSheet(code)               // kept until it's answered: turning the phone closes the question, and it comes back
+        else { invited = null; say("You've already thanked a friend here. OWO remembers ♥") }
+    } }
+    private fun askInvited() { owo.removeCallbacks(asking); owo.postDelayed(asking, 700) }
+    override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); invited?.let { o.putString("invited", it) } }
+
     /** TikTok/YouTube Share button -> link goes straight into the box */
     private fun takeShared(i: Intent?) {
+        Spread.codeFrom(i)?.let { code -> i?.action = Intent.ACTION_MAIN; i?.data = null       // used once: not again when the screen turns
+            if (!Tour.welcomed(this)) { Spread.keep(this, code); return }
+            invited = code; if (onScreen) askInvited(); return }                             // else onResume does, in a moment
         if (i?.action != Intent.ACTION_SEND) return
-        Tik.findLink(i.getStringExtra(Intent.EXTRA_TEXT))?.let { Tour.used(this, "share"); Sound.play("paste"); owo.react("paste"); owoSay(OwoLines.paste(it)); link.setText(it); lastClip = it; cancelChoice("Link received. Pick video, audio or picture.") }
+        val got = Tik.findLink(i.getStringExtra(Intent.EXTRA_TEXT))
+        if (got != null && Spread.ours(got)) { say("That's OWO's own link. Share one from a video or a song."); return }
+        got?.let { Tour.used(this, "share"); Sound.play("paste"); owo.react("paste"); owoSay(OwoLines.paste(it)); link.setText(it); lastClip = it; cancelChoice("Link received. Pick video, audio or picture.") }
     }
 
     // ---------------------------------------------------------------- OWO talks
@@ -425,17 +446,21 @@ class MainActivity : Activity() {
         owoTest(intent)
         lastTouch = System.currentTimeMillis(); factsToday = 0; owo.removeCallbacks(idle); owo.postDelayed(idle, 5_000)
         super.onResume(); look?.back(); onScreen = true; Engine.warmUp(this)
+        if (invited != null) askInvited()
         Nudge.opened(this)          // DAILY NUDGE: opened today = no note tonight; books the next evening
         if (BubbleService.wanted(this)) BubbleCmd.start(this)
         Updater.resume(this); Love.onReply = { replySheet(it) }; Love.resume(this)
         if (Crash.unseen(this)) owo.post { if (!isFinishing) crashSheet() }
-        else { val nf = Love.newFriends(this)
+        else if (!WhatsNew.waiting(this) && !Sheets.up(this) && invited == null) { val nf = Love.newFriends(this)          // one sheet at a time: What's new comes first
             val ks = if (wasWelcomed) Love.newKeepsake(this) else 0     // never on top of the welcome tour
             if (ks > 0) owo.post { if (!isFinishing) keepsakeSheet(ks) }
             else if (nf > 0) owo.post { if (!isFinishing) cheerSheet() }
             else if (wasWelcomed && Love.shouldAskInvite(this)) owo.post { if (!isFinishing) inviteAskSheet() }
-            else if (wasWelcomed && Brag.due(this) != null) Brag.due(this)?.let { m -> owo.post { if (!isFinishing) bragSheet(m) } }
-            else if (wasWelcomed && !WhatsNew.shownNow && TipJar.due(this)) owo.post { if (!isFinishing) tipSheet() }
+            else if (wasWelcomed && Spread.askTooDue(this)) owo.post { if (!isFinishing) sendTooSheet() }
+            else if (wasWelcomed && !Spread.quiet(this) && Brag.due(this) != null) Brag.due(this)?.let { m -> owo.post { if (!isFinishing) bragSheet(m) } }
+            else if (wasWelcomed && !WhatsNew.shownNow && Spread.dataDue(this) != null) Spread.dataDue(this)?.let { gb -> owo.post { if (!isFinishing) dataSheet(gb) } }
+            else if (wasWelcomed && !WhatsNew.shownNow && Spread.yearDue(this) != null) Spread.yearDue(this)?.let { y -> owo.post { if (!isFinishing) yearSheet(y, asked = false) } }
+            else if (wasWelcomed && !WhatsNew.shownNow && !Spread.quiet(this) && TipJar.due(this)) owo.post { if (!isFinishing) tipSheet() }
             else if (wasWelcomed && !WhatsNew.shownNow) Love.shareNudge(this)?.let { line -> owo.postDelayed({ if (!isFinishing) owo.say(line) }, 1800) }
         }
         Updater.check(this, "owo-tik", false) { r -> updStrip(); r?.let { offerUpdate(it) } }
@@ -469,7 +494,7 @@ class MainActivity : Activity() {
         if (!f) return
         playSignature()
         val cm = getSystemService(ClipboardManager::class.java)
-        val c = Tik.findLink(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
+        val c = Tik.findLink(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())?.takeUnless { Spread.ours(it) }
         if (c != null && c != lastClip && link.text.isBlank()) { link.setText(c); say("Link from your clipboard.") }
         if (c != null) lastClip = c
         if (widgetPaste) { widgetPaste = false; if (link.text.isBlank()) pasteOrClear() else say("Link ready. Pick video, audio or picture.") }   // from the Grab widget
@@ -488,7 +513,7 @@ class MainActivity : Activity() {
             if (Bus.kind == "picture") gArt.undeveloped()
         }
         gArt.spinning = true; gArt.progress = p; dot.live = true; owo.busy(true)
-        btnOpen.visibility = View.GONE
+        btnOpen.visibility = View.GONE; btnShare.visibility = View.GONE
         gTitle.text = t
         gFill.scaleX = (p.coerceAtLeast(0f) / 100f)
         val verb = when (Bus.kind) { "audio" -> "Spinning up"; "picture" -> "Developing"; else -> "Rolling" }
@@ -555,7 +580,7 @@ class MainActivity : Activity() {
         if (ok) {
             gFill.scaleX = 1f; gInfo.text = "Saved to ${Tik.folderFor(gArt.kind)} ✓"
             Bus.saved?.let { sv ->
-                btnOpen.visibility = View.VISIBLE
+                btnOpen.visibility = View.VISIBLE; btnShare.visibility = View.VISIBLE
                 if (gArt.kind == "picture" || gArt.bmp == null) loader.execute {
                     val bm = try { contentResolver.loadThumbnail(sv.uri, Size(600, 600), null) } catch (e: Exception) { null }
                     runOnUiThread { if (bm != null) { gArt.bmp = bm; if (gArt.kind == "picture") gArt.developIn() } }
@@ -572,7 +597,8 @@ class MainActivity : Activity() {
         if (link.text.isNotBlank()) { link.setText(""); cancelChoice(""); return }
         val cm = getSystemService(ClipboardManager::class.java)
         val c = Tik.findLink(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
-        if (c != null) { link.setText(c); lastClip = c; Sound.play("paste"); owo.react("paste"); owoSay(OwoLines.paste(c)); say("Pasted. Pick video, audio or picture.") } else say("No link on the clipboard.")
+        if (c != null && Spread.ours(c)) say("That's OWO's own link. Copy one from a video or a song.")
+        else if (c != null) { link.setText(c); lastClip = c; Sound.play("paste"); owo.react("paste"); owoSay(OwoLines.paste(c)); say("Pasted. Pick video, audio or picture.") } else say("No link on the clipboard.")
     }
 
     /** the internet changed while TIK is open: the label at the top follows */
@@ -1180,6 +1206,12 @@ class MainActivity : Activity() {
             art.bmp = android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, uri.removePrefix("demo:")).path)
         } else if (uri != null) {
             pics += Pic(art, uri)
+            if (!stack) frame.addView(FrameLayout(this).apply {          // small to look at, easy to hit
+                contentDescription = "Share ${row[3]}"
+                val g = ShareGlyph(this@MainActivity, Color.WHITE, 1.7f).apply { background = shape(0xB3121212.toInt(), dp(14f)); scaleX = .92f; scaleY = .92f }
+                addView(g, FrameLayout.LayoutParams(dpi(28), dpi(28), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dpi(4), dpi(4)) })
+                setOnClickListener { tap(it); g.fly(); shareSave(Uri.parse(uri), when (type) { "video" -> "video/*"; "audio" -> "audio/*"; else -> "image/*" }, row[3]) }
+            }, FrameLayout.LayoutParams(dpi(44), dpi(44), Gravity.BOTTOM or Gravity.END))
             if (stack) box.setOnClickListener { stackSheet(row[5]) } else box.setOnClickListener {
                 val mime = when (type) { "video" -> "video/*"; "audio" -> "audio/*"; else -> "image/*" }
                 try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), mime)
@@ -1201,7 +1233,8 @@ class MainActivity : Activity() {
             val rows = Tik.shelfRows(this, Int.MAX_VALUE).filter { it.getOrNull(5) == group }
             runOnUiThread {
                 if (rows.isEmpty()) list.addView(label("Nothing left: the files were deleted.", 14f, Pal.muted))
-                for (r in rows) list.addView(label("▶  " + r[3], 14.5f, Pal.ink).apply {
+                for (r in rows) list.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL
+                  addView(label("▶  " + r[3], 14.5f, Pal.ink).apply {
                     setPadding(dpi(4), dpi(10), dpi(4), dpi(10)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     setOnClickListener {
                         val u = r.getOrNull(4)?.takeIf { it.isNotBlank() } ?: return@setOnClickListener say("Find it in ${Tik.folderFor(r[1])}.")
@@ -1209,6 +1242,9 @@ class MainActivity : Activity() {
                         try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
                         catch (e: Exception) { say("Couldn't open it. Maybe it was deleted.") }
                     }
+                  }, lin(0, WRAP, 1f))
+                  r.getOrNull(4)?.takeIf { it.isNotBlank() }?.let { u -> addView(ShareGlyph(this@MainActivity, Pal.muted, 1.7f).apply { contentDescription = "Share ${r[3]}"
+                      setOnClickListener { fly(); shareSave(Uri.parse(u), when (r[1]) { "audio" -> "audio/*"; "picture" -> "image/*"; else -> "video/*" }, r[3]) } }, lin(dpi(44), dpi(44))) }
                 }, lin(MATCH, WRAP))
             }
         }
@@ -1381,10 +1417,13 @@ class MainActivity : Activity() {
         card.addView(total, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
         val wifi = label("", 13.5f, Pal.green, Fonts.medium).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) }
         card.addView(wifi, lin(MATCH, WRAP).apply { topMargin = dpi(4) })
+        val year = label("", 14.5f, Pal.red, Fonts.medium).apply { gravity = Gravity.CENTER; visibility = View.GONE; minHeight = dpi(44); setPadding(dpi(16), dpi(8), dpi(16), 0) }
+        card.addView(year, lin(WRAP, WRAP))
         fun sz(b: Long) = if (b < 1048576) "${(b + 1023) / 1024} KB" else Tik.fmtSize(b)
         loader.execute {
-            val l = Tik.lab(this)
+            val l = Tik.lab(this); val y = Spread.year(); val enough = Year.of(Tik.history(this), y).all >= Spread.YEAR_MIN
             runOnUiThread {
+                if (enough) { year.text = "Show off my $y ›"; year.visibility = View.VISIBLE; year.setOnClickListener { tap(it); yearSheet(y, asked = true) } }
                 nv.text = "%,d".format(l.video); na.text = "%,d".format(l.audio); np.text = "%,d".format(l.picture)
                 val all = l.video + l.audio + l.picture
                 val ranked = listOf("video" to l.video, "audio" to l.audio, "picture" to l.picture).sortedByDescending { it.second }
@@ -1493,23 +1532,32 @@ class MainActivity : Activity() {
         if (Love.canThankFriend(this)) box.addView(label("Got a friend's code? Type it here ›", 14.5f, Pal.red, Fonts.regular).apply { setPadding(0, dpi(12), 0, dpi(2)); setOnClickListener { dlg.dismiss(); inviteAskSheet() } }, lin(MATCH, WRAP))
         box.addView(btn("Send the app itself", Btn.RED) { dlg.dismiss(); if (!ShareApp.sendApk(this)) ShareApp.send(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
         box.addView(label(ShareApp.offlineLine(this), 14f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(QrView(this, Spread.link(this)), lin(dpi(148), dpi(148)).apply { topMargin = dpi(18); gravity = Gravity.CENTER_HORIZONTAL })
+        box.addView(label("Friend next to you? Let them scan this.", 13.5f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        if (Stickers.can(this)) box.addView(label("Add OWO's stickers to WhatsApp ›", 15f, Pal.red, Fonts.medium).apply { gravity = Gravity.CENTER; setPadding(0, dpi(16), 0, 0)
+            setOnClickListener { if (Stickers.add(this@MainActivity)) dlg.dismiss() else say("WhatsApp didn't open. Try again?") } }, lin(MATCH, WRAP))
+        if (Stickers.can(this) && Stickers.luganda(this)) box.addView(label("Add the Luganda ones too ›", 15f, Pal.red, Fonts.medium).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, 0)
+            setOnClickListener { if (Stickers.add(this@MainActivity, Stickers.LUGANDA)) dlg.dismiss() else say("WhatsApp didn't open. Try again?") } }, lin(MATCH, WRAP))
         box.addView(label("Send a link instead", 15f, Pal.ink, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(16), 0, dpi(6)); setOnClickListener { dlg.dismiss(); ShareApp.send(this@MainActivity) } }, lin(MATCH, WRAP))
         box.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
         dlg.show()
     }
 
     /** asked once, on a new install's second launch: who sent you OWO? (credits the friend's code) */
-    private fun inviteAskSheet() {
+    private fun inviteAskSheet(link: String? = null) {
+        val ready = link ?: Spread.kept(this) ?: Spread.codeIn(try { getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString() } catch (_: Exception) { null })
+            ?.takeIf { it != Love.myCode(this) }
         Love.askedInvite(this)
         val (dlg, box) = openSheet()
         box.addView(hand("Did a friend send you OWO?", 26f, Pal.red))
-        box.addView(label("Type their invite code. They get a trophy, you get OWO's eternal gratitude.", 15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) },
+        box.addView(label(if (ready != null) "Their code came with the link. One tap and they get a trophy, you get OWO's eternal gratitude." else "Type their invite code. They get a trophy, you get OWO's eternal gratitude.", 15f, Pal.ink, Fonts.regular).apply { setLineSpacing(0f, 1.3f) },
             lin(MATCH, WRAP).apply { topMargin = dpi(12) })
         val code = android.widget.EditText(this).apply {
             hint = "Their code, like K7F2X"; setHintTextColor(alpha(Pal.muted, 0.85f)); setTextColor(Pal.ink); textSize = 17f; typeface = Fonts.regular
             background = shape(alpha(Pal.ink, 0.06f), dp(14f), dpi(1), alpha(Pal.ink, 0.14f)); setPadding(dpi(14), dpi(12), dpi(14), dpi(12))
             isSingleLine = true; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             filters = arrayOf(android.text.InputFilter.LengthFilter(8), android.text.InputFilter.AllCaps()); letterSpacing = 0.12f
+            if (ready != null) setText(ready)
         }
         box.addView(code, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
         val why = label("", 13.5f, Pal.muted, Fonts.regular).apply { visibility = View.GONE }
@@ -1525,15 +1573,27 @@ class MainActivity : Activity() {
             }
         }, lin(MATCH, WRAP).apply { topMargin = dpi(14) })
         box.addView(label("No, I found it myself", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+        if (link != null) dlg.setOnDismissListener { if (!isChangingConfigurations && !isDestroyed) invited = null }
         dlg.show()
     }
 
     /** a milestone reached: a square card for socials (each milestone offered once) */
     private fun bragSheet(n: Int) {
-        val bmp = Brag.card(this, n)
+        Spread.shown(this)
+        cardSheet(Brag.card(this, n), "Show it off? 🎬", "A card for your socials. Your friends see the number, OWO gets a tiny ad. Everyone wins.") { Brag.answered(this, n) }
+    }
+    /** what the Wi-Fi queue kept off mobile data: once per mark (1, 5, 10 GB...) */
+    private fun dataSheet(gb: Int) { Spread.shown(this)
+        cardSheet(Brag.dataCard(this, gb), "OWO saved you $gb GB 🥹", "That's how much waited for free Wi-Fi instead of using your mobile data. Worth a little brag.", "OWO saved me $gb GB of mobile data.") { Spread.dataShown(this, gb) } }
+    /** the year in saves: from "your lab" any time, and offered once around New Year */
+    private fun yearSheet(y: Int, asked: Boolean) {
+        val data = Year.of(Tik.history(this), y); if (!asked) Spread.shown(this)
+        cardSheet(Brag.yearCard(this, data), "Your $y in TIK 🎬", if (asked) "Here's your year so far, ready for your Status." else "What a year. Your friends should probably know.", "My $y in OWO TIK.") { if (!asked) Spread.yearShown(this, y) } }
+
+    private fun cardSheet(bmp: Bitmap, title: String, line: String, said: String = "Saved with OWO TIK.", answered: () -> Unit) {
         val (dlg, box) = openSheet()
-        box.addView(hand("Show it off? 🎬", 26f, Pal.red))
-        box.addView(label("A card for your socials. Your friends see the number, OWO gets a tiny ad. Everyone wins.", 14.5f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+        box.addView(hand(title, 26f, Pal.red))
+        box.addView(label(line, 14.5f, Pal.muted, Fonts.regular).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
         val pic = android.widget.ImageView(this).apply {
             setImageBitmap(bmp); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             clipToOutline = true; outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -1541,9 +1601,67 @@ class MainActivity : Activity() {
             }
         }
         box.addView(pic, lin(dpi(270), dpi(270)).apply { topMargin = dpi(16); gravity = Gravity.CENTER_HORIZONTAL })
-        box.addView(btn("Share it", Btn.RED) { Brag.answered(this, n); dlg.dismiss(); Brag.share(this, bmp) }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
-        box.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { Brag.answered(this@MainActivity, n); dlg.dismiss() } }, lin(MATCH, WRAP))
-        dlg.setOnCancelListener { Brag.answered(this, n) }
+        box.addView(btn("Share it", Btn.RED) { answered(); dlg.dismiss(); Brag.share(this, bmp, said) }, lin(MATCH, WRAP).apply { topMargin = dpi(18) })
+        box.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { answered(); dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.setOnCancelListener { answered() }
+        dlg.show()
+    }
+
+    // ---------------------------------------------------------------- sending a save to someone
+    /** the Share button on every save: straight to Android's share list; a song can also become a card for Status */
+    private fun shareSave(uri: Uri, mime: String, title: String) {
+        val video = mime.startsWith("video/")
+        val blink = (video || mime.startsWith("audio/")) && try { android.media.MediaMetadataRetriever().run { setDataSource(this@MainActivity, uri); val ms = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0; release(); ms < 3000 } } catch (_: Exception) { false }      // too short for a clip
+        if (blink || !video && !mime.startsWith("audio/")) { if (!Spread.shareFile(this, uri, mime, title)) say("Couldn't share it. Maybe it was deleted."); return }
+        val (dlg, box) = openSheet()
+        box.addView(hand(if (video) "Share this video" else "Share this song", 26f, Pal.red).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
+        box.addView(label(title, 15f, Pal.ink, Fonts.medium).apply { gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        box.addView(btn("Make a Status video", Btn.RED) { dlg.dismiss(); songCardSheet(uri, title, video) }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
+        box.addView(label("Up to ${SongCard.SECS} seconds of the best part, with OWO dancing ${if (video) "in the corner" else "to it"}.", 13.5f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
+        box.addView(btn(if (video) "Send the video" else "Send the song", Btn.OUTLINE) { dlg.dismiss(); if (!Spread.shareFile(this, uri, mime, title)) say("Couldn't share it. Maybe it was deleted.") }, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        dlg.show()
+    }
+
+    /** makes the song's (or the video's) clip for Status, shows it with sound, then shares it; closing the sheet stops everything */
+    private fun songCardSheet(uri: Uri, title: String, video: Boolean) {
+        val (dlg, box) = openSheet(); val gone = java.util.concurrent.atomic.AtomicBoolean()
+        val head = hand("OWO is putting on dancing shoes…", 24f, Pal.red).apply { gravity = Gravity.CENTER }
+        box.addView(head, lin(MATCH, WRAP))
+        val stage = FrameLayout(this); box.addView(stage, lin(dpi(207), dpi(368)).apply { topMargin = dpi(14); gravity = Gravity.CENTER_HORIZONTAL })
+        val pct = FillBox(this); stage.addView(pct, FrameLayout.LayoutParams(MATCH, MATCH))
+        val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; box.addView(slot, lin(MATCH, WRAP).apply { topMargin = dpi(16) })
+        slot.addView(btn("Cancel", Btn.OUTLINE) { dlg.dismiss() }, lin(MATCH, WRAP))
+        var player: android.widget.VideoView? = null
+        dlg.setOnDismissListener { gone.set(true); try { player?.stopPlayback() } catch (_: Exception) {}; window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); dlg.show()
+        kotlin.concurrent.thread(name = "owo-songcard") {
+            val bm = try { contentResolver.loadThumbnail(uri, Size(640, 640), null) } catch (_: Exception) { null }
+            bm?.let { b -> runOnUiThread { pct.from(b)
+                if (video && b.width > b.height) { stage.layoutParams = stage.layoutParams.apply { width = dpi(300); height = dpi(300) * b.height / b.width }; stage.requestLayout() } } }        // a wide video gets a wide box
+            val f = SongCard.make(this, uri, title, video, { gone.get() || isDestroyed }) { p -> runOnUiThread { pct.set(p) } }
+            runOnUiThread {
+                if (gone.get() || isFinishing || isDestroyed) return@runOnUiThread
+                if (f == null) { dlg.dismiss(); say(if (video) "OWO couldn't make a clip from this video. Sending the video itself still works." else "OWO couldn't make a video from this song. Sending the song itself still works."); return@runOnUiThread }
+                head.text = "Ready for your Status 🎧"; stage.removeAllViews(); slot.removeAllViews()
+                val v = android.widget.VideoView(this); player = v
+                v.setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                v.setOnPreparedListener { mp -> mp.isLooping = true; v.start() }; v.setOnErrorListener { _, _, _ -> true }
+                v.setVideoPath(f.path); stage.addView(v, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
+                slot.addView(btn("Share it", Btn.RED) { dlg.dismiss(); Brag.shareSong(this, f) }, lin(MATCH, WRAP))
+                slot.addView(label("Not now", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { dlg.dismiss() } }, lin(MATCH, WRAP))
+            }
+        }
+    }
+
+    /** right after a file was sent to someone: would they like TIK as well? */
+    private fun sendTooSheet() {
+        Spread.askedToo(this)
+        val (dlg, box) = openSheet()
+        box.addView(hand("They don't have TIK? Send it too", 26f, Pal.red).apply { gravity = Gravity.CENTER })
+        box.addView(label("Then they can save their own and stop asking you. " + ShareApp.offlineLine(this), 15f, Pal.ink, Fonts.regular).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }, lin(MATCH, WRAP).apply { topMargin = dpi(12) })
+        box.addView(btn("Send TIK too", Btn.RED) { Spread.saidToo(this, true); dlg.dismiss(); if (!ShareApp.sendApk(this)) ShareApp.send(this) }, lin(MATCH, WRAP).apply { topMargin = dpi(20) })
+        box.addView(label("They have it", 15f, Pal.muted, Fonts.regular).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { Spread.saidToo(this@MainActivity, false); dlg.dismiss() } }, lin(MATCH, WRAP))
+        dlg.setOnCancelListener { Spread.saidToo(this, false) }
         dlg.show()
     }
 

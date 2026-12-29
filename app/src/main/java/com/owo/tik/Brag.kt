@@ -45,7 +45,7 @@ object Brag {
     fun count(c: Context) = Tik.history(c).size
 
     private val BG = Color.rgb(0x13, 0x13, 0x13); private val INK = Color.rgb(0xF2, 0xF0, 0xEB); private val MUTED = Color.rgb(0x9A, 0x95, 0x8D)
-    private val RED = Color.rgb(0xFF, 0x5A, 0x3C); private val GOLD = Color.rgb(0xF2, 0xB3, 0x3D); private val FILM = Color.rgb(0x0B, 0x0B, 0x0B); private val HOLE = Color.rgb(0x4A, 0x4A, 0x4A)
+    private val RED = Color.rgb(0xFF, 0x5A, 0x3C); private val GOLD = Color.rgb(0xF2, 0xB3, 0x3D); private val BLUE = Color.rgb(0x5A, 0xB8, 0xE8); private val GREEN = Color.rgb(0x4C, 0xC2, 0x7A); private val FILM = Color.rgb(0x0B, 0x0B, 0x0B); private val HOLE = Color.rgb(0x4A, 0x4A, 0x4A)
     private val QUIPS = listOf("My gallery is mostly OWO now.", "Data spent: only what I chose.", "Offline and still watching.")
 
     /** n saves: what kinds, from the history */
@@ -64,7 +64,7 @@ object Brag {
         text(c, "$n", m, 250f, 260f, RED, Fonts.bold, w, maxLines = 1, spacing = 1f)
         text(c, "videos, songs and pictures", m, 560f, 44f, INK, Fonts.medium, w)
         val kinds = Tik.history(ctx).groupingBy { it[1] }.eachCount()
-        val parts = listOf("video" to "videos", "audio" to "songs", "picture" to "pictures").mapNotNull { (k, l) -> kinds[k]?.let { "$it $l" } }
+        val parts = listOf("video" to "videos", "audio" to "songs", "picture" to "pictures").mapNotNull { (k, l) -> kinds[k]?.let { "$it ${if (it == 1) l.dropLast(1) else l}" } }
         if (parts.size > 1) text(c, parts.joinToString("  ·  "), m, 628f, 36f, MUTED, Fonts.regular, w)
         text(c, pick(QUIPS, n), m, 700f, 64f, GOLD, Fonts.hand, w, maxLines = 2)
         text(c, "Made with OWO TIK", m, S - 265f, 40f, INK, Fonts.bold, w)
@@ -72,17 +72,69 @@ object Brag {
         return b
     }
 
+    /** OWO himself on a card: cheering, his feet at [ground] */
+    private fun owo(ctx: Context, c: Canvas, x: Float, ground: Float, size: Float) {
+        val z = size / ctx.dp(13f); val o = Owo(ctx, film = true)
+        o.scene({ listOf(RectF((x - size * 3) / z, 0f, (x + size * 3) / z, ground / z)) }, { null }, { emptyList() })
+        c.save(); c.scale(z, z); val hidden = Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)); o.frame(hidden, 0f); o.doAct("cheer"); repeat(11) { o.frame(hidden, 0.05f) }; o.frame(c, 0.02f); c.restore()
+    }
+
+    /** "My 2026 in TIK": the year in saves */
+    fun yearCard(ctx: Context, y: Year): Bitmap {
+        Fonts.load(ctx); val b = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888); val c = Canvas(b); c.drawColor(BG)
+        val m = 90f; val w = (S - 2 * m).toInt(); val left = Layout.Alignment.ALIGN_NORMAL; val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = RED; c.drawRect(0f, 0f, S.toFloat(), 14f, p)
+        text(c, "MY ${y.year} IN OWO TIK", m, 78f, 34f, MUTED, Fonts.medium, w, left, letter = 0.2f)
+        text(c, "%,d".format(y.all), m - 8f, 120f, if (y.all < 10_000) 250f else 200f, RED, Fonts.bold, w, left, maxLines = 1, spacing = 1f)
+        text(c, "saves to keep, online or not", m, 408f, 42f, INK, Fonts.medium, w, left)
+        val parts = listOf(Triple(y.videos, if (y.videos == 1) "video" else "videos", RED), Triple(y.songs, if (y.songs == 1) "song" else "songs", GOLD), Triple(y.pictures, if (y.pictures == 1) "picture" else "pictures", BLUE)).filter { it.first > 0 }
+        val cw = (S - 2 * m - 24f * (parts.size - 1)) / parts.size
+        parts.forEachIndexed { i, (n, l, col) -> val x = m + i * (cw + 24f)
+            p.color = alpha(col, 0.14f); c.drawRoundRect(RectF(x, 505f, x + cw, 675f), 28f, 28f, p)
+            text(c, "%,d".format(n), x, 520f, 72f, col, Fonts.bold, cw.toInt(), maxLines = 1, spacing = 1f); text(c, l, x, 612f, 32f, INK, Fonts.medium, cw.toInt()) }
+        var at = 722f
+        if (y.month.isNotBlank()) at += text(c, "Busiest month: ${y.month}", m, at, 38f, INK, Fonts.medium, 600, left) + 8f
+        if (y.mood.isNotBlank()) text(c, y.mood, m, at, 48f, GOLD, Fonts.hand, 580, left, maxLines = 2, spacing = 0.95f)
+        owo(ctx, c, 862f, 952f, 74f)
+        text(c, "Made with OWO TIK", m, S - 128f, 36f, INK, Fonts.bold, w, left)
+        text(c, footer(ctx), m, S - 76f, 28f, MUTED, Fonts.regular, w, left)
+        return b
+    }
+
+    /** "OWO saved me 1 GB": what the Wi-Fi queue kept off the bundle */
+    fun dataCard(ctx: Context, gb: Int): Bitmap {
+        Fonts.load(ctx); val b = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888); val c = Canvas(b); c.drawColor(BG)
+        val m = 90f; val w = (S - 2 * m).toInt(); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = GREEN; c.drawRect(0f, 0f, S.toFloat(), 14f, p)
+        text(c, "OWO SAVED ME", m, 84f, 38f, MUTED, Fonts.medium, w, letter = 0.25f)
+        text(c, "$gb GB", m, 130f, 250f, GREEN, Fonts.bold, w, maxLines = 1, spacing = 1f)
+        text(c, "of mobile data this app never used", m, 425f, 44f, INK, Fonts.medium, w)
+        text(c, if (ShareApp.dataCostly(ctx)) "It waited for free Wi-Fi. My bundle says thank you." else "It waited for Wi-Fi. Patience is a feature.", m, 500f, 54f, GOLD, Fonts.hand, w, maxLines = 2, spacing = 0.95f)
+        owo(ctx, c, S / 2f, 880f, 96f)
+        text(c, "Made with OWO TIK", m, S - 158f, 38f, INK, Fonts.bold, w)
+        text(c, footer(ctx), m, S - 100f, 28f, MUTED, Fonts.regular, w)
+        return b
+    }
+
     /** share the card as a picture (any app: WhatsApp, Instagram, Facebook, X...) */
-    fun share(a: Activity, b: Bitmap): Boolean = try {
-        val dir = File(a.cacheDir, "card").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+    fun share(a: Activity, b: Bitmap, said: String = "Saved with OWO TIK."): Boolean = try {
+        val dir = Spread.cards(a)
         val f = File(dir, "OWO-TIK-saves.png"); f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val uri = android.net.Uri.parse("content://${a.packageName}.apkshare/${f.name}")
         val code = Love.myCode(a)?.let { " (my invite code: $it)" } ?: ""
         val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_TEXT, "Saved with OWO TIK. Free, no ads: https://starscientist7.github.io/owo/#tik$code")
+            .putExtra(Intent.EXTRA_TEXT, "$said Free, no ads: ${Spread.link(a)}$code")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         i.clipData = android.content.ClipData.newRawUri(f.name, uri)
         TipJar.happy(a, strong = true)
+        a.startActivity(Intent.createChooser(i, "Share it").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); true
+    } catch (_: Exception) { false }
+
+    /** a finished song card (cache/card/OWO-TIK-song.mp4) */
+    fun shareSong(a: Activity, f: File): Boolean = try {
+        val uri = android.net.Uri.parse("content://${a.packageName}.apkshare/${f.name}")
+        val i = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, Spread.caption(a)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = android.content.ClipData.newRawUri(f.name, uri)
         a.startActivity(Intent.createChooser(i, "Share it").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); true
     } catch (_: Exception) { false }
 
@@ -101,13 +153,13 @@ object Brag {
         return b
     }
     fun shareKeepsake(a: Activity, tier: Int): Boolean = try {
-        val dir = File(a.cacheDir, "card").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val dir = Spread.cards(a)
         val f = File(dir, "OWO-TIK-keepsake.png"); f.outputStream().use { keepsakeCard(a, tier).compress(Bitmap.CompressFormat.PNG, 100, it) }
         val uri = android.net.Uri.parse("content://${a.packageName}.apkshare/${f.name}")
         val what = if (tier >= 20) "the Gold Crown 👑" else "the Silver Pin 🥈"
         val code = Love.myCode(a)?.let { " Use my code $it when OWO asks." } ?: ""
         val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_TEXT, "I earned $what in OWO TIK: ${maxOf(Love.friends(a), tier)} friends joined with my code. Free, no ads: https://starscientist7.github.io/owo/#tik$code")
+            .putExtra(Intent.EXTRA_TEXT, "I earned $what in OWO TIK: ${maxOf(Love.friends(a), tier)} friends joined with my code. Free, no ads: ${Spread.link(a)}$code")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         i.clipData = android.content.ClipData.newRawUri(f.name, uri)
         TipJar.happy(a, strong = true)

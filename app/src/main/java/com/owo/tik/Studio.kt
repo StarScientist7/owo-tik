@@ -133,8 +133,14 @@ fun Context.scrim() = View(this).apply {
     background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Pal.bg, alpha(Pal.bg, 0.92f), alpha(Pal.bg, 0f)))
 }
 
+/** the sheet that's open now, so nothing else opens on top of it */
+object Sheets {
+    private var dlg = java.lang.ref.WeakReference<Dialog>(null); private var on = java.lang.ref.WeakReference<Activity>(null)
+    fun opened(a: Activity, d: Dialog) { on = java.lang.ref.WeakReference(a); dlg = java.lang.ref.WeakReference(d) }
+    fun up(a: Activity) = on.get() === a && dlg.get()?.isShowing == true
+}
 fun Activity.openSheet(): Pair<Dialog, LinearLayout> {
-    val dlg = Dialog(this)
+    val dlg = Dialog(this); Sheets.opened(this, dlg)
     val r = dp(28f)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL

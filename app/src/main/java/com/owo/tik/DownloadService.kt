@@ -91,7 +91,8 @@ class DownloadService : Service() {
     companion object {
         const val ACTION_CANCEL = "com.owo.tik.CANCEL"
         const val NOTE_FG = 1
-        private val doneId = AtomicInteger(100)
+        /** starts at a new number every time TIK starts: Android would hand an old note's button, with the old file, to a new note with the same number */
+        private val doneId = AtomicInteger(100 + (System.currentTimeMillis() / 1000 % 1_000_000_000).toInt())
 
         fun start(c: Context, kind: String, h: Int, url: String, title: String, key: String, group: String = "", part: Part? = null) {
             c.startForegroundService(Intent(c, DownloadService::class.java)
@@ -125,12 +126,15 @@ class DownloadService : Service() {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
         fun done(c: Context, head: String, body: String, open: Tik.Saved? = null) {
-            channel(c)
-            c.getSystemService(NotificationManager::class.java).notify(doneId.incrementAndGet(),
+            channel(c); val id = doneId.incrementAndGet()
+            c.getSystemService(NotificationManager::class.java).notify(id,
                 Notification.Builder(c, "done").setSmallIcon(R.drawable.ic_stat_tik).setContentTitle(head)
                     .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
-                    .setContentIntent(open?.let { PendingIntent.getActivity(c, doneId.get(), openIntent(it), PendingIntent.FLAG_IMMUTABLE) } ?: openApp(c))
-                    .setAutoCancel(true).build())
+                    .setContentIntent(open?.let { PendingIntent.getActivity(c, id, openIntent(it), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) } ?: openApp(c))
+                    .setAutoCancel(true).apply { open?.let { s ->
+                        val send = Intent(Intent.ACTION_SEND).setType(s.mime).putExtra(Intent.EXTRA_STREAM, s.uri).putExtra(Intent.EXTRA_TEXT, Spread.caption(c)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(s.name, s.uri)
+                        addAction(Notification.Action.Builder(null, "SHARE", PendingIntent.getActivity(c, id, Spread.chooser(c, send, "Share it").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()) } }.build())
         }
     }
 }

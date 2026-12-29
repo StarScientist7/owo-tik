@@ -6,6 +6,7 @@ package com.owo.tik
 //     (the gap after "OWO TIK", and the free space right of the tagline / Wi-Fi pill) and where
 //     the (i) button is: he's hidden inside it, so he truly walks out from BEHIND it.
 //   • portrait = true: a still OWO inside a card (welcome, tour, tips) who waves hello.
+//   • film = true: never on screen; frame() draws him into a picture or a video (song card, brag cards).
 // Life: breathe, blink, glance, stroll, hop between floors; every 8-15 s an act (hum, memories
 // hologram, photo snap, DJ scratch, late-night nap); reactions to paste / download / saved / failed.
 // Animates only while visible; still and smiling when "Remove animations" is on. Never makes a sound.
@@ -28,11 +29,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
+class Owo(c: Context, private val portrait: Boolean = false, private val film: Boolean = false) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val rr = RectF()
-    private val moving = ValueAnimator.areAnimatorsEnabled()
+    private val moving = film || ValueAnimator.areAnimatorsEnabled()
 
     // ---- the scene (stage mode) ----
     private var floorsOf: (() -> List<RectF>)? = null      // left..right = where he may stand, bottom = the floor
@@ -67,7 +68,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
     private var target = -1f
     private var floor = 0
     private var face = -1f                                  // -1 looks left, 1 looks right
-    private var onStage = !moving || portrait
+    private var onStage = !moving || portrait || film
     private var last = 0L
     private var clock = 0f
     // hop between floors
@@ -239,7 +240,11 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
     private val seen = Rect()
     private fun visible() = isAttachedToWindow && windowVisibility == VISIBLE && isShown && getGlobalVisibleRect(seen)
     private var ticking = false
-    private fun kick() { if (moving && !ticking) { ticking = true; last = 0L; postInvalidateOnAnimation() } }
+    /** film: where he stands now */
+    val spot get() = x
+    /** film: the next moment, [dt] seconds later, drawn on [c] */
+    fun frame(c: Canvas, dt: Float) { if (x < 0) place(); step(dt); onDraw(c) }
+    private fun kick() { if (film) return; if (moving && !ticking) { ticking = true; last = 0L; postInvalidateOnAnimation() } }
     private val retry = Runnable { if (visible()) kick() else recheck() }
     private fun recheck() { removeCallbacks(retry); postDelayed(retry, 600) }
     override fun onWindowVisibilityChanged(v: Int) { super.onWindowVisibilityChanged(v); if (v == VISIBLE) kick() }
@@ -344,7 +349,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
         lost = if (on && ear.sure > 0.35f) 0f else lost + dt
         moodFor += dt
         val want = when {
-            calm -> 0
+            calm && !film -> 0                                                // in a clip for Status he does dance, still in his corner
             lost > 4f -> 0                                                    // no clear beat: sway rather than guess
             lost > 0f -> mood
             ear.mood > (if (mood == 2) 0.54f else 0.66f) -> 2
@@ -503,7 +508,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
         // feet
         val step = if (walking) sin(clock * 9f) * d(2.5f) else 0f
         val tap = if (tapFoot) abs(sin(clock * 10f)) * d(2.2f) else 0f
-        p.color = if (Pal.dark) 0xFF5A5650.toInt() else Pal.vinyl
+        p.color = if (film) 0xFF6E6860.toInt() else if (Pal.dark) 0xFF5A5650.toInt() else Pal.vinyl
         for ((i, side) in listOf(-1f, 1f).withIndex()) {
             val fx = cx + side * r * 0.45f + (if (i == 0) step else -step)
             val up = when {
@@ -538,7 +543,7 @@ class Owo(c: Context, private val portrait: Boolean = false) : View(c) {
 
         // headphones
         p.style = Paint.Style.STROKE; p.strokeWidth = d(2.2f); p.strokeCap = Paint.Cap.ROUND
-        p.color = if (Perk.on) 0xFFB8860B.toInt() else if (Pal.dark) 0xFF6B665F.toInt() else 0xFF2B2B2B.toInt()
+        p.color = if (Perk.on) 0xFFB8860B.toInt() else if (film) 0xFF8A847B.toInt() else if (Pal.dark) 0xFF6B665F.toInt() else 0xFF2B2B2B.toInt()
         rr.set(cx - r * 1.12f, cy - r * 1.22f, cx + r * 1.12f, cy + r * 0.9f); c.drawArc(rr, 200f, 140f, false, p)
         p.style = Paint.Style.FILL; p.color = if (Perk.on) 0xFFF2C14E.toInt() else Pal.red   // Studio Pass: golden headphones
         for (side in listOf(-1f, 1f)) {

@@ -18,8 +18,8 @@ android {
         applicationId = "com.owo.tik"
         minSdk = 29
         targetSdk = 34
-        versionCode = 23
-        versionName = "2.6.1"
+        versionCode = 24
+        versionName = "2.7"
     }
     // one small APK per phone type; install the one matching `adb shell getprop ro.product.cpu.abi`
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a"); isUniversalApk = false } }
@@ -33,6 +33,7 @@ android {
             keyPassword = keyProps.getProperty("keyPassword")
         }
     }
+    androidResources { noCompress += "webp" }       // WhatsApp reads the stickers straight from the app file
     buildFeatures { buildConfig = true }
     buildTypes {
         release {

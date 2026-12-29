@@ -117,6 +117,13 @@ object Mark {
         }
     }
 
+    /** the same mark for a clip TIK draws itself: [draw] paints the moment t (seconds) into a [w] x [h] picture for the top-right corner */
+    class Over(val w: Int, val h: Int, val draw: (Float, Bitmap) -> Unit)
+    fun over(c: Context, W: Int, secs: Float, f: File, from: Float): Over {
+        val p = Painter(c, W, secs, corner(f, (from * 1e6f).toLong(), (secs * 1e6f).toLong()) > 0.62f)
+        return Over(p.rw, p.rh) { t, b -> p.drawAt(t, b) }
+    }
+
     /** the old way's input: every frame as a PNG; returns (frame folder, region width, region height) */
     private fun frames(c: Context, W: Int, dir: File, d: Float, dark: Boolean): Triple<File, Int, Int> {
         val p = Painter(c, W, d, dark)
@@ -129,11 +136,12 @@ object Mark {
     }
 
     /** bright or dark where the mark sits? Average brightness of the top-right corner at 5 moments (0..1) */
-    private fun corner(f: File, i: Info): Float = try {
+    private fun corner(f: File, i: Info): Float = corner(f, 0L, i.ms * 1000L)
+    private fun corner(f: File, a: Long, len: Long): Float = try {
         val r = MediaMetadataRetriever(); r.setDataSource(f.absolutePath)
         var sum = 0.0; var cnt = 0
         for (k in 0 until 5) {
-            val us = (i.ms * 1000L) * (k * 2 + 1) / 10
+            val us = a + len * (k * 2 + 1) / 10
             val b = (if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
                      else r.getFrameAtTime(us)) ?: continue
             val x0 = (b.width * 0.6f).toInt(); val y1 = max(1, (b.height * 0.18f).toInt())
@@ -222,6 +230,12 @@ object Mark {
         val item = androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(f)))
             .setEffects(effects).build()
         val rate = if (bits > 0) bits else max(1_500_000, (i.bps * 0.9).toInt()).coerceAtMost(12_000_000)
+        // generous: never stuck forever (a 4-minute 1080p video should take about a minute)
+        return film(c, item, dst, rate, max(90_000L, i.ms * 2), { halt() }, progress) && !halt() && good(dst, i)
+    }
+
+    /** the phone's video chip films [item] into [dst]; true = it finished happily */
+    fun film(c: Context, item: androidx.media3.transformer.EditedMediaItem, dst: File, rate: Int, limit: Long, stop: () -> Boolean, progress: (Float) -> Unit): Boolean {
         val thread = android.os.HandlerThread("owo-mark").apply { start() }
         val done = java.util.concurrent.CountDownLatch(1); var ok = false
         var t: androidx.media3.transformer.Transformer? = null
@@ -239,12 +253,10 @@ object Mark {
                 t!!.start(item, dst.absolutePath)
             } catch (e: Exception) { android.util.Log.w("OwoTik", "mark (media3 start)", e); done.countDown() }
         }
-        // generous: never stuck forever (a 4-minute 1080p video should take about a minute)
-        val limit = max(90_000L, i.ms * 2)
         val until = System.currentTimeMillis() + limit
         val holder = androidx.media3.transformer.ProgressHolder()
         val pct = java.util.concurrent.atomic.AtomicInteger(0)
-        while (!done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) && System.currentTimeMillis() < until && !halt()) {
+        while (!done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) && System.currentTimeMillis() < until && !stop()) {
             android.os.Handler(thread.looper).post {           // Transformer is asked on its own thread
                 try { if (t?.getProgress(holder) == androidx.media3.transformer.Transformer.PROGRESS_STATE_AVAILABLE) pct.set(holder.progress) } catch (_: Exception) {}
             }
@@ -252,10 +264,10 @@ object Mark {
         }
         if (done.count > 0) {
             android.os.Handler(thread.looper).post { try { t?.cancel() } catch (_: Exception) {} }
-            android.util.Log.w("OwoTik", if (halt()) "mark: cancelled" else "mark (media3) timed out")
+            android.util.Log.w("OwoTik", if (stop()) "mark: cancelled" else "mark (media3) timed out")
         }
         thread.quitSafely()
-        return ok && !halt() && good(dst, i)
+        return ok
     }
 
     // ---------------------------------------------------------------- only the first and last seconds
