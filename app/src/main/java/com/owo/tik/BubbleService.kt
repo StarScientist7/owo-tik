@@ -42,6 +42,7 @@ class BubbleService : Service() {
     private var handle: TikBall? = null
     private var menu: View? = null
     private var hlp: WindowManager.LayoutParams? = null
+    private var bin: Bin? = null
     private var expanded = false
 
     companion object {
@@ -61,7 +62,7 @@ class BubbleService : Service() {
             "menu" -> { if (handle != null && !expanded) showMenu(i.getStringExtra("clip"), i.getLongExtra("clip_at", 0L), i.getBooleanExtra("strict", false)) }
             "start", null -> {
                 if (!wanted(this)) { stopSelf(); return START_NOT_STICKY }
-                startBubble()
+                try { startBubble() } catch (_: IllegalStateException) { stopBubble(); stopSelf(); return START_NOT_STICKY }   // Android 12+ restarted us in the background and won't allow it
             }
         }
         return START_STICKY
@@ -110,6 +111,7 @@ class BubbleService : Service() {
 
     private fun stopBubble() {
         closeMenu()
+        hideBin()
         handle?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         handle = null
         hlp = null
@@ -300,6 +302,47 @@ class BubbleService : Service() {
         Toast.makeText(this, "Grabbing $kind…", Toast.LENGTH_SHORT).show()
     }
 
+    /** hold the ball: this X rises at the bottom. Let go on it = the ball is switched off */
+    private fun showBin() {
+        if (bin != null) return
+        val b = Bin(this); val s = dpi(96)
+        val lp = WindowManager.LayoutParams(s, s, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)      // NOT_TOUCHABLE would make Android 12+ draw it see-through
+            .apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dpi(28) }
+        try { wm?.addView(b, lp); bin = b } catch (_: Exception) {}
+    }
+    private fun hideBin() { bin?.let { try { wm?.removeView(it) } catch (_: Exception) {} }; bin = null }
+    private fun switchOff() {
+        setWanted(this, false)
+        stopBubble()
+        Toast.makeText(this, "Ball's off duty. Want it back? Open TIK › ⓘ › Bubble.", Toast.LENGTH_LONG).show()
+        stopSelf()
+    }
+
+    private class Bin(private val c: Context) : View(c) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        private var grow = 0f          // 0 waiting, 1 the ball is on it
+        private var anim: ValueAnimator? = null
+        var hot = false
+            set(v) {
+                if (field == v) return
+                field = v; anim?.cancel()
+                anim = ValueAnimator.ofFloat(grow, if (v) 1f else 0f).apply { duration = 140; addUpdateListener { grow = it.animatedValue as Float; invalidate() }; start() }
+            }
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            alpha = 0f; translationY = c.dp(24f)
+            animate().alpha(1f).translationY(0f).setDuration(170).setInterpolator(DecelerateInterpolator()).start()
+        }
+        override fun onDraw(cv: Canvas) {
+            val x = width / 2f; val y = height / 2f; val r = c.dp(27f + 11f * grow)
+            val hole = c.dp(22f) * grow       // the ball lies under this window: a ring lets it show
+            p.style = Paint.Style.STROKE; p.strokeWidth = r - hole; p.color = if (hot) Pal.red else 0xF2161616.toInt(); cv.drawCircle(x, y, (r + hole) / 2, p)
+            p.color = Color.WHITE; p.strokeWidth = c.dp(1.5f); cv.drawCircle(x, y, r, p)
+            if (grow < 1f) { p.strokeWidth = c.dp(3f); p.alpha = ((1f - grow) * 255).toInt(); val k = c.dp(8f); cv.drawLine(x - k, y - k, x + k, y + k, p); cv.drawLine(x - k, y + k, x + k, y - k, p) }
+        }
+    }
+
     private inner class TikBall(private val c: Context) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val slop = ViewConfiguration.get(c).scaledTouchSlop
@@ -312,11 +355,16 @@ class BubbleService : Service() {
         private var lpX0 = 0
         private var lpY0 = 0
         private var bob: ValueAnimator? = null
+        private val at0 = IntArray(2)      // where the ball was on the screen when the hold began
+        private val binAt = IntArray(2)
 
         private val longPress = Runnable {
             dragging = true
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             stopBob()
+            getLocationOnScreen(at0)
+            if (expanded) closeMenu()
+            showBin()
             invalidate()
         }
 
@@ -449,6 +497,13 @@ class BubbleService : Service() {
                         // gravity END: x is distance from the right edge, so finger-right shrinks x
                         lp.x = (lpX0 - dx.toInt()).coerceIn(0, maxX)
                         lp.y = (lpY0 + dy.toInt()).coerceIn(0, maxY)
+                        bin?.let { b ->
+                            b.getLocationOnScreen(binAt)
+                            val bx = binAt[0] + b.width / 2; val by = binAt[1] + b.height / 2 - b.translationY.toInt()
+                            val near = b.width > 0 && kotlin.math.hypot(e.rawX - bx, e.rawY - by) < c.dp(60f)
+                            if (near != b.hot) { b.hot = near; if (near) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                            if (near) { lp.x = lpX0 - (bx - width / 2 - at0[0]); lp.y = lpY0 + (by - height / 2 - at0[1]) }   // the X pulls the ball in
+                        }
                         try { this@BubbleService.wm?.updateViewLayout(this, lp) } catch (_: Exception) {}
                     }
                 }
@@ -458,6 +513,8 @@ class BubbleService : Service() {
                     val dy = e.rawY - y0
                     if (dragging) {
                         dragging = false
+                        if (bin?.hot == true && e.actionMasked == MotionEvent.ACTION_UP) { switchOff(); return true }
+                        hideBin()
                         snapToEdge()
                         startBob()
                         invalidate()

@@ -1302,11 +1302,11 @@ class MainActivity : Activity() {
         }
         aboutSheet("OWO TIK", "grab it, keep it.",
             "Saves videos, songs (MP3 with cover) and pictures from a link in almost any app. Shows how much data it will use first, " +
-                "and can wait for free Wi-Fi.",
+                "and can wait for free Wi-Fi.\n\nOnly download what you\nhave the right to keep.",
             emptyList(),   // the BUBBLE explainer row was removed (STAR, 2026-12-18): the on/off row above says enough
             "StarScientist7/owo-tik", onUpdate = { checkUpdates() }, onSupport = { supportSheet() }, love = true,
             onTour = { tour() }, sound = true, extra = { bubbleBox }, extraStop = "the bubble" to
-                "A small record lives on the screen edge. Copy a link, tap it → Video / Audio / Picture. Long-press and drag to move it. Turn the ball on here.",
+                "A small record lives on the screen edge. Copy a link, tap it → Video / Audio / Picture. Hold and drag to move it, or drop it on the X to remove it. Turn the ball on here.",
             tour = tour, onShare = { shareSheet() }) }
 
     // ---------------------------------------------------------------- showing people around
